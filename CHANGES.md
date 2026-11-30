@@ -1,0 +1,13 @@
+# C0PYC4T – changes
+
+The newest first. To release a new version: raise the number in VERSION and put its notes here under
+"## <the new number>". After the merge into main the release is made by itself (build.yml), the downloads are
+built into it, and the Discord post follows.
+
+## 1.0.0
+The first C0PYC4T: it plays your hardware synth through a test plan by MIDI, records every step and measures it - then packs one ZIP to send, so the synth's plugin can sound like the real thing.
+Ten tests: WAVES (tuning, harmonics), FILTER (the cutoff in Hz at every knob position and resonance, on a saw and on noise), SWEEP, KEY TRACK, FILTER ENV, AMP ENV (attack, decay, release in ms), LFO (its real rate), VELOCITY, DRIFT, DRIVE.
+The package: every recording as a 24-bit WAV, profile.json with every number, report.html with the curves.
+Devices: PROPHET REV2 (its NRPNs) and GENERIC CC built in; your own with LEARN (turn the synth's knob), CC, NRPN or BY HAND (C0PYC4T says what to turn, then GO) - SAVE as a file to share.
+LEVEL CHECK plays one note: the level and the pitch. The screen shows the input, the curves as they grow, and the plan.
+MIDI through the DAW or straight to a port; BR41NROD's rig; START, GO and STOP on your phone.

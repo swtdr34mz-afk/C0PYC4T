@@ -1,0 +1,253 @@
+/* SPDX-License-Identifier: MPL-2.0
+ * Copyright (C) 2026 swtdr34mz (C0PYC4T · SWTD AUDIO) */
+/* C0PYC4T's core, plain C++ (no JUCE): what a synth is made of for the measurements (the Device: which CC or NRPN
+ * moves its cutoff, its envelopes, its LFO), the test plan made from it, the Runner that plays the plan on the audio
+ * thread (MIDI out, the synth's audio in, one recording per step) and the analysis of every recording (level, pitch,
+ * harmonics, bands, envelope times, the LFO's rate, the filter's cutoff against a reference).
+ *
+ * Every value a step sets is a knob position 0..1 (as the synth's own knob would be turned), sent as the device's CC
+ * or NRPN in its own range. Waves are the device's raw values (its list of shapes). */
+#pragma once
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace cc
+{
+/* ------------------------------------------------------------------------------------------------- the device --- */
+enum Role {
+    R_WAVE,
+    R_NOISE,
+    R_CUTOFF,
+    R_RESO,
+    R_KEYTRACK,
+    R_FENV_AMT,
+    R_FENV_A,
+    R_FENV_D,
+    R_FENV_S,
+    R_FENV_R,
+    R_AMP_A,
+    R_AMP_D,
+    R_AMP_S,
+    R_AMP_R,
+    R_LFO_RATE,
+    R_LFO_AMT,
+    R_DRIVE,
+    kRoles
+};
+const char *roleName(int role);   /* "CUTOFF", "AMP ATTACK", ... (what the panel prints) */
+const char *roleKey(int role);    /* "cutoff", "amp_attack", ... (the device file's and the JSON's keys) */
+
+enum Kind { K_NONE, K_CC, K_NRPN, K_MANUAL };
+const char *kindName(int kind);   /* "-", "CC", "NRPN", "BY HAND" */
+
+struct Control {
+    int kind = K_NONE;
+    int number = 0;               /* the CC (0..127) or the NRPN (0..16383) */
+    int lo = 0, hi = 127;         /* the range the synth takes */
+    float base = 0.0f;            /* the knob's position between tests (0..1) */
+    bool bipolar = false;         /* (an amount around a centre: base 0.5 is "none") */
+    bool msbOnly = false;         /* (an NRPN whose value is CC 6 alone, 0..127; else CC 6 and 38, seven bits each) */
+    bool used() const { return kind != K_NONE; }
+    bool sendable() const { return kind == K_CC || kind == K_NRPN; }
+    int raw(float v) const;       /* the knob position as the synth's value */
+};
+
+/* a setting sent before every test, the same each time (an LFO's destination, a mixer at osc 1 only) */
+struct Fixed {
+    int kind = K_CC, number = 0, value = 0;
+    std::string label;
+};
+
+struct Wave {
+    std::string name;
+    int value = 0;                /* the raw value of the device's WAVE control */
+};
+
+struct Device {
+    std::string name = "GENERIC CC";
+    std::string notes;            /* what the user should know (global settings on the synth) */
+    std::array<Control, kRoles> ctl{};
+    std::vector<Wave> waves;
+    std::vector<Fixed> fixed;
+    std::vector<uint8_t> sysexInit;   /* (sent once at the start, if any: a complete basic program) */
+    int sawIndex() const;         /* the wave the filter is measured with: the one named SAW, else the first */
+};
+
+/* the built-in devices: the GM sound controllers (CC 74, 71, 73 ...) and the Prophet Rev2 */
+std::vector<Device> builtInDevices();
+
+/* ------------------------------------------------------------------------------------------------- the plan --- */
+enum Group { G_WAVES, G_FILTER, G_SWEEP, G_KEYTRACK, G_FENV, G_AMP, G_LFO, G_VELO, G_DRIFT, G_DRIVE, kGroups };
+const char *groupName(int g);     /* "WAVES", "FILTER", ... */
+const char *groupKey(int g);
+/* what a group needs mapped; empty if it can run (else the first missing role's name) */
+std::string groupNeeds(const Device &d, int g);
+
+enum Test { T_NOISE, T_WAVE, T_FREF, T_FILTER, T_FNOISE_REF, T_FNOISE, T_SWEEP, T_KEYTRACK, T_FENV_D, T_FENV_A, T_AMP_A, T_AMP_D, T_AMP_R, T_LFO, T_VELO, T_DRIFT, T_DRIVE };
+enum Until { U_FIXED, U_PLATEAU, U_SILENCE };
+enum Detail { D_QUICK, D_NORMAL, D_FINE };
+
+struct Set {
+    int role = 0;
+    float v = 0.0f;               /* knob position; for R_WAVE: the index into the device's waves */
+};
+
+struct Step {
+    int test = T_WAVE, group = G_WAVES;
+    std::string name;             /* "CUTOFF 50 % RESO 25 %" */
+    std::vector<Set> sets;
+    int note = 48, velocity = 100;   /* note < 0: no note (the noise floor) */
+    float holdS = 1.0f;           /* how long the note is held (the most, with U_PLATEAU / U_SILENCE) */
+    float tailS = 0.4f;           /* after the note off (the most, with U_SILENCE) */
+    int holdUntil = U_FIXED, tailUntil = U_FIXED;
+    int sweepRole = -1;           /* a knob turned from sweepFrom to sweepTo while the note is held */
+    float sweepFrom = 0.0f, sweepTo = 1.0f;
+    float x = 0.0f, y = 0.0f;     /* the varied values (for the curves): the knob, a second one (resonance) */
+    bool manual = false;          /* a knob to be turned by hand first: waits for GO */
+    std::string prompt;           /* (what to turn, by hand) */
+};
+
+struct Timing {
+    float settleS = 0.25f;        /* after the settings, before the note */
+    float preS = 0.05f;           /* recorded before the note */
+    float gapS = 0.15f;           /* between steps */
+    float holdScale = 1.0f;       /* HOLD: longer or shorter notes */
+    float maxTailS = 8.0f;        /* MAX TAIL: the longest an envelope is waited for */
+};
+
+std::vector<Step> makePlan(const Device &d, const std::array<bool, kGroups> &groups, int detail, const Timing &t);
+/* how long a plan takes, about (seconds; steps that wait for the sound: their likely length) */
+double estimateSeconds(const std::vector<Step> &plan, const Timing &t);
+
+/* --------------------------------------------------------------------------------------------------- MIDI --- */
+struct Msg {
+    uint8_t d[3];
+};
+/* a control at a knob position (or raw: the value as it is): its messages (a CC, or the four of an NRPN) */
+void controlMessages(const Control &c, int channel, int rawValue, std::vector<Msg> &out);
+void fixedMessages(const Fixed &f, int channel, std::vector<Msg> &out);
+
+/* what the Runner sends: through the DAW (sample offset in the block) or straight to a port */
+struct MidiSink {
+    virtual ~MidiSink() = default;
+    virtual void send(int offset, const Msg &m) = 0;
+};
+
+/* -------------------------------------------------------------------------------------------------- Runner --- */
+/* A recording: the step it belongs to, the audio (two channels), where the note went on and off */
+struct Take {
+    int step = -1;
+    int length = 0, noteOn = 0, noteOff = 0;
+    bool truncated = false;       /* (the sound had not settled / died away when the time was up) */
+    std::vector<float> l, r;
+};
+
+class Runner
+{
+public:
+    enum State { IDLE, RUNNING, WAIT_GO, DONE };
+    static constexpr int kSlots = 2;
+
+    /* (message thread, not while running) */
+    void prepare(double sampleRate, float maxStepSeconds = 40.0f);
+    bool start(const Device &d, std::vector<Step> plan, int channel, const Timing &t);
+    void stop() { stopReq = true; }
+    void go() { goReq = true; }
+    void skip() { skipReq = true; }
+    void setPaused(bool p) { paused = p; }
+    bool isPaused() const { return paused.load(); }
+
+    /* (audio thread) in: the synth's audio (1 or 2 channels) */
+    void process(const float *const *in, int numChannels, int n, MidiSink &out);
+
+    /* (message thread) a finished recording, or -1; then release(slot) when done with it */
+    int fetch();
+    Take &take(int k) { return slots[(size_t)k]; }
+    void release(int k) { slotState[(size_t)k] = 0; }
+
+    std::atomic<int> state{IDLE};
+    std::atomic<int> stepIndex{-1};
+    std::atomic<int> stepsTotal{0};
+    std::atomic<float> stepProgress{0.0f};   /* 0..1 of the current step */
+    std::atomic<float> levelDb{-120.0f};     /* the input's peak now */
+    std::atomic<float> floorDb{-90.0f};      /* the noise floor (measured in the first step) */
+    std::atomic<bool> clipped{false};
+    std::atomic<int> midiSent{0};
+    const std::vector<Step> &plan() const { return steps; }
+    double sampleRate() const { return sr; }
+
+private:
+    enum Phase { P_START, P_SETTLE, P_WAITGO, P_WAITSLOT, P_PRE, P_HOLD, P_TAIL, P_GAP, P_END };
+    void beginStep(MidiSink &out, int offset);
+    void finishStep(bool truncated);
+    float windowDb() const;
+
+    double sr = 48000.0;
+    int maxLen = 0;
+    Device dev;
+    std::vector<Step> steps;
+    Timing tim;
+    int channel = 1;
+    std::array<Take, kSlots> slots;
+    std::array<std::atomic<int>, kSlots> slotState{};   /* 0 free, 1 recording, 2 ready, 3 taken */
+    std::array<int, kRoles> lastRaw{};
+    std::vector<Msg> msgs;
+    int phase = P_END, slot = -1, cur = -1;
+    int64_t phasePos = 0, phaseLen = 0;
+    int recPos = 0, quietRun = 0, steadyRun = 0;
+    float lastWin = -200.0f, peakSeen = -200.0f;
+    int sweepLast = -1;
+    /* a 20 ms window of the input's power, for "the sound has died away / settled" */
+    std::vector<float> win;
+    int winPos = 0, winCount = 0;
+    double winSum = 0.0;
+    double noiseAcc = 0.0;
+    int64_t noiseN = 0;
+    std::atomic<bool> stopReq{false}, goReq{false}, skipReq{false}, paused{false};
+};
+
+/* ------------------------------------------------------------------------------------------------ analysis --- */
+constexpr int kHarm = 32, kBands = 31;   /* harmonics; third-octave bands 20 Hz .. 20 kHz */
+float bandCentre(int b);
+
+struct Analysis {
+    bool valid = false, silent = true, clipped = false, truncated = false;
+    float peakDb = -120.0f, rmsDb = -120.0f;     /* the peak, the level while held */
+    float latencyMs = 0.0f;                      /* note on to sound */
+    float f0 = 0.0f, cents = 0.0f;               /* the pitch, and how far from the note */
+    float centroidHz = 0.0f;
+    std::array<float, kHarm> harm{};             /* the harmonics' levels (dB), -120 where none */
+    std::vector<float> partials;                 /* (every harmonic up to 18 kHz, dB: for the filter's response) */
+    std::array<float, kBands> bands{};           /* third-octave band levels (dB) */
+    float attackMs = 0.0f;                       /* 10 % to 90 % of the peak */
+    float riseMs = 0.0f;                         /* sound start to 90 % */
+    float decayMs = 0.0f;                        /* the peak to 20 dB below it */
+    float decay60Ms = 0.0f;                      /* (60 dB, from the slope) */
+    float releaseMs = 0.0f;                      /* the note off to 20 dB below */
+    float release60Ms = 0.0f;
+    float sustainDb = 0.0f;                      /* the level at the note off, against the peak */
+    float modHz = 0.0f, modCents = 0.0f, modDb = 0.0f;   /* a vibrato / tremolo: its rate and depth */
+    float cutoffHz = 0.0f, peakGainDb = 0.0f, peakHz = 0.0f;   /* (filter tests, against their reference) */
+};
+
+/* mono: the take's two channels as one (the louder one alone, when the other is all but silent) */
+std::vector<float> monoOf(const Take &t);
+Analysis analyse(const std::vector<float> &mono, double sr, const Take &t, const Step &s, float floorDb);
+/* a filter test against its reference (the same note with the filter open): the cutoff, the resonance's peak */
+void filterResponse(Analysis &a, const Analysis &ref, bool fromBands);
+
+/* the summary curves for the panel and the profile: one point per finished step, by test */
+struct Point {
+    int test;
+    float x, y;                   /* the knob(s) */
+    float value;                  /* Hz, ms, cents ... */
+};
+float curveValue(const Analysis &a, int test);   /* the number a test is about (cutoff Hz, attack ms ...) */
+const char *curveUnit(int test);
+
+float noteHz(float note);
+std::string percent(float v);     /* "25 %" */
+} // namespace cc

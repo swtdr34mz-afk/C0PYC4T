@@ -1,0 +1,169 @@
+/* SPDX-License-Identifier: MPL-2.0
+ * Copyright (C) 2026 swtdr34mz (C0PYC4T · SWTD AUDIO) */
+/* A device as a file (JSON, ".c0pyc4t"): how a synth is reached - which CC or NRPN moves what, its waves, what is set
+ * before every test. Your own devices live in Documents/SWTD AUDIO/C0PYC4T Devices; one can be sent to a friend with
+ * the same synth, and every package carries the device it was measured with.
+ *
+ * Also BR41NROD's rig (read only): a device picked from it gives its MIDI port and channel. */
+#pragma once
+#include "../core/Copycat.h"
+#include <juce_core/juce_core.h>
+#include <juce_data_structures/juce_data_structures.h>
+
+namespace ccp
+{
+inline juce::String kindKey(int k)
+{
+    static const char *n[4] = {"none", "cc", "nrpn", "hand"};
+    return n[juce::jlimit(0, 3, k)];
+}
+inline int kindFromKey(const juce::String &s)
+{
+    if (s == "cc")
+        return cc::K_CC;
+    if (s == "nrpn")
+        return cc::K_NRPN;
+    if (s == "hand")
+        return cc::K_MANUAL;
+    return cc::K_NONE;
+}
+
+inline juce::var deviceToVar(const cc::Device &d)
+{
+    auto *o = new juce::DynamicObject();
+    o->setProperty("format", "c0pyc4t-device");
+    o->setProperty("version", 1);
+    o->setProperty("name", juce::String(d.name));
+    o->setProperty("notes", juce::String(d.notes));
+    auto *ctl = new juce::DynamicObject();
+    for (int r = 0; r < cc::kRoles; ++r) {
+        const auto &c = d.ctl[(size_t)r];
+        auto *x = new juce::DynamicObject();
+        x->setProperty("kind", kindKey(c.kind));
+        if (c.kind == cc::K_CC || c.kind == cc::K_NRPN)
+            x->setProperty("number", c.number);
+        x->setProperty("lo", c.lo);
+        x->setProperty("hi", c.hi);
+        x->setProperty("base", (double)c.base);
+        if (c.bipolar)
+            x->setProperty("bipolar", true);
+        if (c.msbOnly)
+            x->setProperty("msbOnly", true);
+        ctl->setProperty(cc::roleKey(r), juce::var(x));
+    }
+    o->setProperty("controls", juce::var(ctl));
+    juce::Array<juce::var> w;
+    for (auto &wv : d.waves) {
+        auto *x = new juce::DynamicObject();
+        x->setProperty("name", juce::String(wv.name));
+        x->setProperty("value", wv.value);
+        w.add(juce::var(x));
+    }
+    o->setProperty("waves", w);
+    juce::Array<juce::var> f;
+    for (auto &fx : d.fixed) {
+        auto *x = new juce::DynamicObject();
+        x->setProperty("kind", kindKey(fx.kind));
+        x->setProperty("number", fx.number);
+        x->setProperty("value", fx.value);
+        x->setProperty("label", juce::String(fx.label));
+        f.add(juce::var(x));
+    }
+    o->setProperty("fixed", f);
+    if (!d.sysexInit.empty())
+        o->setProperty("sysex", juce::String::toHexString(d.sysexInit.data(), (int)d.sysexInit.size()));
+    return juce::var(o);
+}
+
+inline bool deviceFromVar(const juce::var &v, cc::Device &d)
+{
+    if (!v.isObject() || v.getProperty("format", "").toString() != "c0pyc4t-device")
+        return false;
+    d = cc::Device();
+    d.name = v.getProperty("name", "DEVICE").toString().toUpperCase().substring(0, 32).toStdString();
+    d.notes = v.getProperty("notes", "").toString().toStdString();
+    auto ctl = v.getProperty("controls", {});
+    for (int r = 0; r < cc::kRoles; ++r) {
+        auto x = ctl.getProperty(cc::roleKey(r), {});
+        if (!x.isObject())
+            continue;
+        auto &c = d.ctl[(size_t)r];
+        c.kind = kindFromKey(x.getProperty("kind", "none").toString());
+        c.number = juce::jlimit(0, 16383, (int)x.getProperty("number", 0));
+        if (c.kind == cc::K_CC)
+            c.number = juce::jlimit(0, 127, c.number);
+        c.lo = juce::jlimit(0, 16383, (int)x.getProperty("lo", 0));
+        c.hi = juce::jlimit(c.lo, 16383, (int)x.getProperty("hi", 127));
+        c.base = juce::jlimit(0.0f, 1.0f, (float)(double)x.getProperty("base", 0.0));
+        c.bipolar = (bool)x.getProperty("bipolar", false);
+        c.msbOnly = (bool)x.getProperty("msbOnly", false);
+        if (c.msbOnly)
+            c.hi = juce::jmin(c.hi, 127);
+    }
+    if (auto *w = v.getProperty("waves", {}).getArray())
+        for (auto &x : *w)
+            d.waves.push_back({x.getProperty("name", "WAVE").toString().toUpperCase().substring(0, 16).toStdString(),
+                               juce::jlimit(0, 16383, (int)x.getProperty("value", 0))});
+    if (auto *f = v.getProperty("fixed", {}).getArray())
+        for (auto &x : *f) {
+            cc::Fixed fx;
+            fx.kind = kindFromKey(x.getProperty("kind", "cc").toString());
+            fx.number = juce::jlimit(0, 16383, (int)x.getProperty("number", 0));
+            fx.value = juce::jlimit(0, 16383, (int)x.getProperty("value", 0));
+            fx.label = x.getProperty("label", "").toString().toStdString();
+            if (fx.kind == cc::K_CC || fx.kind == cc::K_NRPN)
+                d.fixed.push_back(fx);
+        }
+    auto sx = v.getProperty("sysex", "").toString().removeCharacters(" \n\r\t");
+    if (sx.length() >= 6 && sx.length() % 2 == 0) {
+        juce::MemoryBlock mb;
+        mb.loadFromHexString(sx);
+        const auto *p = (const juce::uint8 *)mb.getData();
+        if (mb.getSize() >= 3 && p[0] == 0xF0 && p[mb.getSize() - 1] == 0xF7)
+            d.sysexInit.assign(p, p + mb.getSize());
+    }
+    return true;
+}
+
+inline juce::File userDeviceFolder()
+{
+    return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("SWTD AUDIO").getChildFile("C0PYC4T Devices");
+}
+inline juce::File packageFolder()
+{
+    return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("SWTD AUDIO").getChildFile("C0PYC4T");
+}
+
+/* ---- BR41NROD's rig: its devices' port, role and channel (the shared "SWTD AUDIO" settings folder) */
+struct RigDevice {
+    juce::String port, role;
+    int channel = 1;
+};
+inline juce::File swtdSettingsFolder()
+{
+    juce::PropertiesFile::Options o;
+    o.applicationName = "BR41NROD";
+    o.folderName = "SWTD AUDIO";
+    o.filenameSuffix = ".settings";
+    o.osxLibrarySubFolder = "Application Support";
+    return o.getDefaultFile().getParentDirectory();
+}
+inline juce::Array<RigDevice> br41nrodDevices()
+{
+    juce::Array<RigDevice> list;
+    auto f = swtdSettingsFolder().getChildFile("BR41NROD Setlist.json");
+    if (!f.existsAsFile())
+        return list;
+    auto v = juce::JSON::parse(f.loadFileAsString());
+    if (auto *arr = v.getProperty("devices", {}).getArray())
+        for (auto &d : *arr) {
+            RigDevice x;
+            x.port = d.getProperty("port", {}).toString();
+            x.role = d.getProperty("role", "Synth").toString();
+            x.channel = juce::jlimit(1, 16, (int)d.getProperty("channel", 1));
+            if (x.port.isNotEmpty())
+                list.add(x);
+        }
+    return list;
+}
+} // namespace ccp

@@ -1,0 +1,427 @@
+/* SPDX-License-Identifier: MPL-2.0
+ * Copyright (C) 2026 swtdr34mz (C0PYC4T · SWTD AUDIO) */
+/* CopycatShot: the processor's self test against a simulated synth, and the editor as PNGs without a window.
+ *   CopycatShot --selftest
+ *   CopycatShot out.png [scale]      the whole window (a run's curves on the screen), and one picture per section
+ *   CopycatShot bench                the GUI's speed (resize, zoom)
+ *   CopycatShot film <dir>           the homepage's film as frames (ffmpeg makes the mp4)
+ * The simulated synth (tests/SynthModel.h) listens to the processor's MIDI out and plays into its input. */
+#include "../tests/SynthModel.h"
+#include "PluginEditor.h"
+#include "PluginProcessor.h"
+#include "ui/Render.h"
+#include <cstdio>
+
+static int fails = 0;
+static void check(bool ok, const char *what)
+{
+    std::printf("%s  %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok)
+        ++fails;
+}
+
+/* one block: the synth plays what came out of the last block, its audio goes in */
+struct Rig {
+    CopycatProcessor &p;
+    cc::Model synth;
+    juce::AudioBuffer<float> buf{2, 256};
+    int64_t t = 0;
+    explicit Rig(CopycatProcessor &pp) : p(pp) {}
+    void block(juce::MidiBuffer *in = nullptr)
+    {
+        for (int i = 0; i < 256; ++i) {
+            const float v = synth.tick();
+            buf.setSample(0, i, v);
+            buf.setSample(1, i, v);
+        }
+        juce::MidiBuffer m;
+        if (in != nullptr)
+            m = *in;
+        p.processBlock(buf, m);
+        for (const auto e : m) {
+            const auto &msg = e.getMessage();
+            if (msg.getRawDataSize() == 3) {
+                cc::Msg x{{msg.getRawData()[0], msg.getRawData()[1], msg.getRawData()[2]}};
+                synth.queue.push_back({t + e.samplePosition + 144, x});
+            }
+        }
+        t += 256;
+    }
+    /* until the run is over and its package written (the worker's thread) */
+    bool runToEnd(double maxSeconds)
+    {
+        int64_t limit = (int64_t)(maxSeconds * 48000.0);
+        int b = 0;
+        while (t < limit) {
+            block();
+            if (++b % 16 == 0)
+                p.messageThreadWork();
+            auto s = p.session;
+            if (!p.running() && s != nullptr && s->packed.load() && p.lastZip.existsAsFile())
+                return true;
+            if (!p.running() && s != nullptr && !s->packed.load())
+                juce::Thread::sleep(1);
+        }
+        return false;
+    }
+};
+
+static void quickPlan(CopycatProcessor &p, std::initializer_list<int> groups)
+{
+    for (int g = 0; g < cc::kGroups; ++g)
+        p.setParam(CopycatProcessor::gid(g), 0.0f);
+    for (int g : groups)
+        p.setParam(CopycatProcessor::gid(g), 1.0f);
+    p.setParam("detail", 0.0f);
+    p.setParam("tail", 4.0f);
+}
+
+static int selftest()
+{
+    {
+        CopycatProcessor p;
+        p.setPlayConfigDetails(2, 2, 48000.0, 256);
+        p.prepareToPlay(48000.0, 256);
+        p.label = "SELFTEST REV2";
+        quickPlan(p, {cc::G_WAVES, cc::G_FILTER, cc::G_AMP});
+        Rig rig(p);
+        /* LEVEL CHECK: one note, a good level */
+        check(p.levelCheck().startsWith("LEVEL CHECK"), "level check starts");
+        for (int i = 0; i < 48000 * 3 / 256 && (p.running() || p.checking.load()); ++i) {
+            rig.block();
+            if (i % 8 == 0)
+                p.messageThreadWork();
+        }
+        p.messageThreadWork();
+        check(p.checkResult.contains("dB") && !p.checkResult.contains("nothing heard"), ("level check: " + p.checkResult).toRawUTF8());
+
+        /* a whole (quick) run: every step recorded, the package written */
+        auto msg = p.start();
+        check(msg.startsWith("Running"), ("start: " + msg).toRawUTF8());
+        const bool done = rig.runToEnd(60.0 * 8.0);
+        check(done, "the run finished and its ZIP was written");
+        auto s = p.session;
+        if (s != nullptr) {
+            check(s->finished.load() == (int)s->plan.size(), "every step recorded");
+            auto prof = juce::JSON::parse(s->folder.getChildFile("profile.json"));
+            check(prof.getProperty("format", "").toString() == "c0pyc4t-profile", "profile.json written");
+            auto *steps = prof.getProperty("steps", {}).getArray();
+            check(steps != nullptr && steps->size() == (int)s->plan.size(), "profile.json: every step");
+            check(s->folder.getChildFile("report.html").existsAsFile(), "report.html written");
+            check(s->folder.getChildFile("wav").findChildFiles(juce::File::findFiles, false, "*.wav").size() == (int)s->plan.size(), "a WAV for every step");
+            juce::ZipFile z(p.lastZip);
+            check(z.getNumEntries() == (int)s->plan.size() + 3, "the ZIP holds the WAVs, profile.json, report.html, README.txt");
+            auto f = s->chart(ccp::C_FILTER);
+            check(!f.empty(), "the filter's curve is there");
+            /* the cutoff rises with the knob (reso 0) */
+            bool up = true;
+            for (auto &sr : f.series)
+                if (sr.name == "RESO 0 %") {
+                    auto pts = sr.pts;
+                    std::sort(pts.begin(), pts.end());
+                    for (size_t i = 1; i < pts.size(); ++i)
+                        if (pts[i].first > 0.2f && pts[i].second < pts[i - 1].second * 0.97f)
+                            up = false;
+                }
+            check(up, "the cutoff rises with the knob");
+            check(!s->chart(ccp::C_AMP).empty(), "the amp envelope's curve is there");
+            /* (the test's own files go again) */
+            s->folder.deleteRecursively();
+            p.lastZip.deleteFile();
+        }
+
+        /* LEARN: an NRPN turned on the synth becomes the role's */
+        p.learn(cc::R_DRIVE);
+        juce::MidiBuffer m;
+        for (int v = 0; v <= 200; v += 20) {
+            m.clear();
+            m.addEvent(juce::MidiMessage::controllerEvent(1, 99, 1), 0);
+            m.addEvent(juce::MidiMessage::controllerEvent(1, 98, 7), 1);
+            m.addEvent(juce::MidiMessage::controllerEvent(1, 6, v >> 7), 2);
+            m.addEvent(juce::MidiMessage::controllerEvent(1, 38, v & 127), 3);
+            rig.block(&m);
+        }
+        juce::Thread::sleep(1600);
+        p.messageThreadWork();
+        const auto &d = p.device.ctl[cc::R_DRIVE];
+        check(d.kind == cc::K_NRPN && d.number == 135 && d.hi == 200 && !d.msbOnly, "LEARN: NRPN 135 (0 - 200) taken");
+        check(p.learnRole.load() < 0, "LEARN: done");
+        check(p.edited(), "the device shows itself edited");
+
+        /* the state: saved, loaded into another, saved again - the same */
+        p.channel = 5;
+        juce::MemoryBlock a, b;
+        p.getStateInformation(a);
+        CopycatProcessor q;
+        q.setStateInformation(a.getData(), (int)a.getSize());
+        q.getStateInformation(b);
+        check(a == b, "state: round trip");
+        check(q.channel.load() == 5 && q.label == "SELFTEST REV2" && q.device.ctl[cc::R_DRIVE].number == 135, "state: the synth and its device come back");
+        {
+            auto *g = q.param(CopycatProcessor::gid(0));
+            g->setValueNotifyingHost(0.69f);
+            juce::MemoryBlock m1;
+            q.getStateInformation(m1);
+            g->setValueNotifyingHost(0.71f);
+            q.setStateInformation(m1.getData(), (int)m1.getSize());
+            check(std::fabs(g->getValue() - 1.0f) < 0.01f, "state: an on / off parameter restored exactly");
+        }
+    }
+    {
+        /* STOP in the middle: idle, the finished steps packed */
+        CopycatProcessor p;
+        p.setPlayConfigDetails(2, 2, 48000.0, 256);
+        p.prepareToPlay(48000.0, 256);
+        p.label = "SELFTEST STOP";
+        quickPlan(p, {cc::G_FILTER});
+        Rig rig(p);
+        p.start();
+        for (int i = 0; i < 48000 * 6 / 256; ++i) {
+            rig.block();
+            if (i % 16 == 0)
+                p.messageThreadWork();
+        }
+        p.stop();
+        rig.block();
+        bool packed = false;
+        for (int i = 0; i < 400 && !packed; ++i) {
+            p.messageThreadWork();
+            juce::Thread::sleep(5);
+            packed = p.session != nullptr && p.session->packed.load() && p.lastZip.existsAsFile();
+        }
+        check(!p.running(), "STOP: idle");
+        check(packed && p.session->stopped.load() && p.lastZip.existsAsFile(), "STOP: the finished steps packed");
+        if (p.session != nullptr)
+            p.session->folder.deleteRecursively();
+        p.lastZip.deleteFile();
+    }
+    {
+        /* the editor opened and closed a few times (no hang, nothing left behind) */
+        CopycatProcessor p;
+        for (int i = 0; i < 3; ++i) {
+            std::unique_ptr<juce::AudioProcessorEditor> ed(p.createEditor());
+            auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, 0.5f);
+            ed.reset();
+        }
+        check(true, "editor: opened and closed three times");
+    }
+    std::printf(fails ? "SELFTEST FAILED (%d)\n" : "SELFTEST OK\n", fails);
+    return fails ? 1 : 0;
+}
+
+static bool writePng(const juce::Image &img, const juce::String &path)
+{
+    juce::File f = juce::File::getCurrentWorkingDirectory().getChildFile(path);
+    f.deleteFile();
+    juce::FileOutputStream os(f);
+    return juce::PNGImageFormat().writeImageToStream(img, os);
+}
+
+/* a processor that has measured something: a quick run against the simulated synth, stopped part way (the screen
+ * shows a run going on) */
+static void demo(CopycatProcessor &proc, Rig &rig, double seconds)
+{
+    proc.label = "REV2 16 #2041";
+    proc.setParam("detail", 1.0f);
+    for (int g = 0; g < cc::kGroups; ++g)
+        proc.setParam(CopycatProcessor::gid(g), g == cc::G_DRIVE ? 0.0f : 1.0f);
+    proc.setParam(CopycatProcessor::gid(cc::G_WAVES), 0.0f);
+    proc.start();
+    const int blocks = (int)(seconds * 48000.0 / 256.0);
+    for (int i = 0; i < blocks; ++i) {
+        rig.block();
+        if (i % 16 == 0)
+            proc.messageThreadWork();
+    }
+    for (int i = 0; i < 200 && proc.session != nullptr && proc.session->pending.load() > 0; ++i)
+        juce::Thread::sleep(5);
+    proc.messageThreadWork();
+}
+
+int main(int argc, char **argv)
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    if (argc > 1 && juce::String(argv[1]) == "--selftest")
+        return selftest();
+
+    CopycatProcessor proc;
+    proc.setPlayConfigDetails(2, 2, 48000.0, 256);
+    proc.prepareToPlay(48000.0, 256);
+    Rig rig(proc);
+
+    if (argc > 1 && juce::String(argv[1]) == "bench") {
+        std::unique_ptr<juce::AudioProcessorEditor> be(proc.createEditor());
+        auto &pn = dynamic_cast<CopycatEditor *>(be.get())->getPanel();
+        auto frame = [&](float sc, juce::Rectangle<float> view) {
+            juce::Image img(juce::Image::ARGB, juce::jmax(1, (int)(view.getWidth() * sc)), juce::jmax(1, (int)(view.getHeight() * sc)), true);
+            juce::Graphics g(img);
+            g.addTransform(juce::AffineTransform::translation(-view.getX(), -view.getY()).scaled(sc));
+            auto t0 = juce::Time::getMillisecondCounterHiRes();
+            pn.paintEntireComponent(g, true);
+            return juce::Time::getMillisecondCounterHiRes() - t0;
+        };
+        const juce::Rectangle<float> all(0, 0, (float)cui::Panel::W, (float)cui::Panel::H);
+        double first = frame(1.0f, all), worst = 0, sum = 0;
+        for (int i = 0; i < 20; ++i) {
+            double ms = frame(1.0f + 0.05f * (float)i, all);
+            worst = juce::jmax(worst, ms), sum += ms;
+        }
+        std::printf("first paint %.0f ms; resize: avg %.0f ms, worst %.0f ms a frame\n", first, sum / 20, worst);
+        juce::Thread::sleep(400);
+        frame(1.0f, all);
+        double s2 = 0;
+        for (int i = 0; i < 10; ++i)
+            s2 += frame(1.0f, all);
+        std::printf("a repaint at rest, the same size: %.1f ms\n", s2 / 10);
+        return 0;
+    }
+
+    if (argc > 2 && juce::String(argv[1]) == "manshot") {
+        /* the manual's pictures: full.png (the editor at 1.25x) and sections.json (each section's area and its name's tab,
+         * in full.png's pixels); TIPALL=1: every control's tooltip */
+        demo(proc, rig, 40.0);
+        juce::File dir = juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]);
+        dir.createDirectory();
+        std::unique_ptr<juce::AudioProcessorEditor> ed(proc.createEditor());
+        ed->setSize(cui::Panel::W, cui::Panel::H + cui::Bar::H);
+        auto *ce = dynamic_cast<CopycatEditor *>(ed.get());
+        auto &pn = ce->getPanel();
+        pn.poll();
+        const float sc = 1.25f;
+        auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, sc);
+        writePng(img, juce::String(argv[2]) + "/full.png");
+        juce::String js = "{\"sections\": [";
+        auto secs = pn.zoomSections();
+        for (size_t i = 0; i < secs.size(); ++i) {
+            auto a = secs[i].area.translated(0.0f, (float)cui::Bar::H) * sc, t = secs[i].tab.translated(0.0f, (float)cui::Bar::H) * sc;
+            js << (i ? ", " : "") << "{\"area\": [" << a.getX() << ", " << a.getY() << ", " << a.getWidth() << ", " << a.getHeight() << "], \"tab\": [" << t.getX() << ", "
+               << t.getY() << ", " << t.getWidth() << ", " << t.getHeight() << "]}";
+        }
+        js << "]}";
+        dir.getChildFile("sections.json").replaceWithText(js);
+        if (getenv("TIPALL")) {
+            auto &tw = ce->getTips();
+            int all = 0, lined = 0;
+            std::function<void(juce::Component &)> walk = [&](juce::Component &k) {
+                for (auto *ch : k.getChildren()) {
+                    auto t = tw.getTipFor(*ch);
+                    if (t.isNotEmpty()) {
+                        ++all;
+                        if (t.containsChar('\n'))
+                            ++lined;
+                        std::printf("TIP %s\n", t.replace("\n", " | ").toRawUTF8());
+                    }
+                    walk(*ch);
+                }
+            };
+            walk(*ed);
+            std::printf("TIPS %d with a line of %d\n", lined, all);
+        }
+        proc.stop();
+        if (auto s = proc.session)
+            s->folder.deleteRecursively();
+        return 0;
+    }
+    const bool film = argc > 2 && juce::String(argv[1]) == "film";
+    if (!film)
+        demo(proc, rig, 95.0);
+    if (film) {
+        /* the homepage's film: 16 s, 30 fps, 1280 x 792 - the panel, the map, the run, the curves */
+        juce::File out = juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]);
+        out.createDirectory();
+        proc.label = "REV2 16 #2041";
+        proc.setParam("detail", 0.0f);
+        for (int g = 0; g < cc::kGroups; ++g)
+            proc.setParam(CopycatProcessor::gid(g), (g == cc::G_FILTER || g == cc::G_AMP || g == cc::G_LFO) ? 1.0f : 0.0f);
+        std::unique_ptr<juce::AudioProcessorEditor> ed(proc.createEditor());
+        auto *pe = dynamic_cast<CopycatEditor *>(ed.get());
+        ed->setSize(cui::Panel::W, cui::Panel::H + cui::Bar::H);
+        auto &pn = pe->getPanel();
+        auto secs = pn.zoomSections();
+        const float VW = 1280.0f, VH = 792.0f, BAR = (float)cui::Bar::H;
+        auto cropFor = [&](int s) {
+            if (s < 0)
+                return juce::Rectangle<float>(0.0f, 0.0f, (float)cui::Panel::W, (float)(cui::Panel::H + cui::Bar::H));
+            auto r = secs[(size_t)s].area.getUnion(secs[(size_t)s].tab).expanded(16.0f).translated(0.0f, BAR);
+            float w = r.getWidth(), h = r.getHeight();
+            if (w / h > VW / VH)
+                h = w * VH / VW;
+            else
+                w = h * VW / VH;
+            /* (inside the window: a tall section shows its neighbours rather than black) */
+            return juce::Rectangle<float>(w, h).withCentre(r.getCentre()).constrainedWithin({0.0f, 0.0f, (float)cui::Panel::W, (float)(cui::Panel::H + cui::Bar::H)});
+        };
+        const int fps = 30, frames = 16 * fps;
+        for (int f = 0; f < frames; ++f) {
+            const float t = (float)f / (float)fps;
+            if (f == 2 * fps)
+                proc.start();
+            if (f == 12 * fps)
+                pn.showPage(1, ccp::C_FILTER);
+            /* the synth plays faster than the film runs: 4.8 s of audio per second shown, from the start on */
+            const int per = t < 2.0f ? 6 : 30;
+            for (int b = 0; b < per; ++b)
+                rig.block();
+            proc.messageThreadWork();
+            juce::Thread::sleep(2);
+            pn.poll();
+            const int part = juce::jlimit(0, 3, (int)(t / 4.0f));
+            auto r = cropFor(part == 0 ? -1 : (part == 1 ? 0 : 3));   /* (the panel, the synth, the run: LIVE, then CURVES) */
+            juce::Image img(juce::Image::RGB, (int)VW, (int)VH, true);
+            {
+                juce::Graphics g(img);
+                g.fillAll(juce::Colour(0xff110908));
+                const float z = VW / r.getWidth();
+                g.addTransform(juce::AffineTransform::translation(-r.getX(), -r.getY()).scaled(z));
+                ed->paintEntireComponent(g, true);
+            }
+            writePng(img, juce::String(argv[2]) + "/f" + juce::String(f).paddedLeft('0', 4) + ".png");
+        }
+        std::printf("wrote %d frames into %s\n", frames, out.getFullPathName().toRawUTF8());
+        proc.stop();
+        return 0;
+    }
+
+    juce::String out = argc > 1 ? argv[1] : "c0pyc4t.png";
+    float scale = argc > 2 ? (float)std::atof(argv[2]) : 1.0f;
+    std::unique_ptr<juce::AudioProcessorEditor> ed(proc.createEditor());
+    ed->setSize(cui::Panel::W, cui::Panel::H + cui::Bar::H);
+    auto &pn = dynamic_cast<CopycatEditor *>(ed.get())->getPanel();
+    pn.poll();
+    auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, scale);
+    bool ok = writePng(img, out);
+    std::printf("%s %s (%dx%d)\n", ok ? "wrote" : "FAILED", out.toRawUTF8(), img.getWidth(), img.getHeight());
+    const char *tag[4] = {"synth", "tests", "input", "run"};
+    auto secs = pn.zoomSections();
+    for (size_t i = 0; i < secs.size() && i < 4; ++i) {
+        auto r = secs[i].area.getUnion(secs[i].tab).expanded(10.0f);
+        const float z = juce::jmin(2.2f, 1500.0f / r.getWidth());
+        juce::Image si(juce::Image::ARGB, (int)(r.getWidth() * z), (int)(r.getHeight() * z), true);
+        juce::Graphics g(si);
+        g.addTransform(juce::AffineTransform::translation(-r.getX(), -r.getY()).scaled(z));
+        pn.paintEntireComponent(g, true);
+        auto name = out.upToLastOccurrenceOf(".png", false, false) + "-" + tag[i] + ".png";
+        writePng(si, name);
+        std::printf("wrote %s\n", name.toRawUTF8());
+    }
+    /* the screen's other pages, on the RUN section */
+    {
+        auto r = secs[3].area.getUnion(secs[3].tab).expanded(10.0f);
+        for (int page : {1, 2}) {
+            pn.showPage(page);
+            const float z = 1.6f;
+            juce::Image si(juce::Image::ARGB, (int)(r.getWidth() * z), (int)(r.getHeight() * z), true);
+            juce::Graphics g(si);
+            g.addTransform(juce::AffineTransform::translation(-r.getX(), -r.getY()).scaled(z));
+            pn.paintEntireComponent(g, true);
+            auto name = out.upToLastOccurrenceOf(".png", false, false) + (page == 1 ? "-curves.png" : "-steps.png");
+            writePng(si, name);
+            std::printf("wrote %s\n", name.toRawUTF8());
+        }
+    }
+    proc.stop();
+    if (auto s = proc.session)
+        s->folder.deleteRecursively();
+    ed.reset();
+    return ok ? 0 : 1;
+}
