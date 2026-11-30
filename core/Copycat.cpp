@@ -1,0 +1,1406 @@
+/* SPDX-License-Identifier: MPL-2.0
+ * Copyright (C) 2026 swtdr34mz (C0PYC4T · SWTD AUDIO) */
+#include "Copycat.h"
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <cctype>
+#include <cstdio>
+
+namespace cc
+{
+namespace
+{
+constexpr float PI = 3.14159265358979f;
+float clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
+float toDb(double p) { return p > 1.0e-14 ? (float)(10.0 * std::log10(p)) : -140.0f; }   /* (from power) */
+float ampDb(double a) { return a > 1.0e-7 ? (float)(20.0 * std::log10(a)) : -140.0f; }
+std::vector<float> spread(int n)
+{
+    std::vector<float> v;
+    if (n <= 1)
+        return {1.0f};
+    for (int i = 0; i < n; ++i)
+        v.push_back((float)i / (float)(n - 1));
+    return v;
+}
+/* (detail -1: a knob turned by hand - five steps at most) */
+int pick(int detail, int q, int n, int f) { return detail < 0 ? std::min(q, 5) : (detail == D_QUICK ? q : (detail == D_FINE ? f : n)); }
+} // namespace
+
+/* ======================================================================================== the device === */
+const char *roleName(int r)
+{
+    static const char *n[kRoles] = {"WAVE", "NOISE", "CUTOFF", "RESONANCE", "KEY TRACK", "FILTER ENV AMOUNT", "FILTER ATTACK", "FILTER DECAY",
+                                    "FILTER SUSTAIN", "FILTER RELEASE", "AMP ATTACK", "AMP DECAY", "AMP SUSTAIN", "AMP RELEASE", "LFO RATE", "LFO AMOUNT",
+                                    "DRIVE"};
+    return r >= 0 && r < kRoles ? n[r] : "?";
+}
+const char *roleKey(int r)
+{
+    static const char *n[kRoles] = {"wave", "noise", "cutoff", "resonance", "keytrack", "fenv_amount", "fenv_attack", "fenv_decay", "fenv_sustain",
+                                    "fenv_release", "amp_attack", "amp_decay", "amp_sustain", "amp_release", "lfo_rate", "lfo_amount", "drive"};
+    return r >= 0 && r < kRoles ? n[r] : "?";
+}
+const char *kindName(int k)
+{
+    static const char *n[4] = {"-", "CC", "NRPN", "BY HAND"};
+    return k >= 0 && k < 4 ? n[k] : "?";
+}
+
+int Control::raw(float v) const { return lo + (int)std::lround(clamp01(v) * (float)(hi - lo)); }
+
+int Device::sawIndex() const
+{
+    for (size_t i = 0; i < waves.size(); ++i) {
+        std::string n = waves[i].name;
+        for (auto &c : n)
+            c = (char)std::toupper((unsigned char)c);
+        if (n.find("SAW") != std::string::npos && n.find("TRI") == std::string::npos)
+            return (int)i;
+    }
+    for (size_t i = 0; i < waves.size(); ++i) {
+        std::string n = waves[i].name;
+        for (auto &c : n)
+            c = (char)std::toupper((unsigned char)c);
+        if (n != "OFF")
+            return (int)i;
+    }
+    return 0;
+}
+
+namespace
+{
+int offIndex(const Device &d)
+{
+    for (size_t i = 0; i < d.waves.size(); ++i) {
+        std::string n = d.waves[i].name;
+        for (auto &c : n)
+            c = (char)std::toupper((unsigned char)c);
+        if (n == "OFF")
+            return (int)i;
+    }
+    return -1;
+}
+Control ccCtl(int n, float base = 0.0f) { Control c; c.kind = K_CC; c.number = n; c.lo = 0; c.hi = 127; c.base = base; return c; }
+Control nrpn(int n, int hi, float base = 0.0f, bool bip = false)
+{
+    Control c;
+    c.kind = K_NRPN;
+    c.number = n;
+    c.lo = 0;
+    c.hi = hi;
+    c.base = base;
+    c.bipolar = bip;
+    return c;
+}
+} // namespace
+
+std::vector<Device> builtInDevices()
+{
+    std::vector<Device> v;
+    {
+        /* the GM2 "sound controllers": many synths take these (Roland, Korg, Novation, Behringer, Arturia ...) */
+        Device d;
+        d.name = "GENERIC CC";
+        d.notes = "The standard sound controllers: CC 74 cutoff, 71 resonance, 73 attack, 75 decay, 72 release, 76 / 77 vibrato. "
+                  "Check them against your synth's manual, or teach each one with LEARN.";
+        d.ctl[R_CUTOFF] = ccCtl(74, 1.0f);
+        d.ctl[R_RESO] = ccCtl(71, 0.0f);
+        d.ctl[R_AMP_A] = ccCtl(73, 0.0f);
+        d.ctl[R_AMP_D] = ccCtl(75, 0.5f);
+        d.ctl[R_AMP_R] = ccCtl(72, 0.1f);
+        d.ctl[R_LFO_RATE] = ccCtl(76, 0.5f);
+        d.ctl[R_LFO_AMT] = ccCtl(77, 0.0f);
+        v.push_back(d);
+    }
+    {
+        /* the Sequential Prophet Rev2: its program parameters as NRPN (the User's Guide's table), layer A */
+        Device d;
+        d.name = "PROPHET REV2";
+        d.notes = "On the Rev2: GLOBALS > MIDI Param Rcv: NRPN (or ALL), and its MIDI channel. Start from a basic program "
+                  "(effects off, the mod matrix empty, Layer A). C0PYC4T sets osc 1 only, LFO 1 to osc pitch, the filter 4-pole.";
+        d.waves = {{"OFF", 0}, {"SAW", 1}, {"SAW+TRI", 2}, {"TRIANGLE", 3}, {"PULSE", 4}};
+        d.ctl[R_WAVE] = nrpn(2, 4, 1.0f);
+        d.ctl[R_NOISE] = nrpn(14, 127, 0.0f);
+        d.ctl[R_CUTOFF] = nrpn(15, 164, 1.0f);
+        d.ctl[R_RESO] = nrpn(16, 127, 0.0f);
+        d.ctl[R_KEYTRACK] = nrpn(17, 127, 0.0f);
+        d.ctl[R_FENV_AMT] = nrpn(20, 254, 0.5f, true);
+        d.ctl[R_FENV_A] = nrpn(23, 127, 0.0f);
+        d.ctl[R_FENV_D] = nrpn(24, 127, 0.3f);
+        d.ctl[R_FENV_S] = nrpn(25, 127, 0.0f);
+        d.ctl[R_FENV_R] = nrpn(26, 127, 0.1f);
+        d.ctl[R_AMP_A] = nrpn(33, 127, 0.0f);
+        d.ctl[R_AMP_D] = nrpn(34, 127, 0.3f);
+        d.ctl[R_AMP_S] = nrpn(35, 127, 1.0f);
+        d.ctl[R_AMP_R] = nrpn(36, 127, 0.1f);
+        d.ctl[R_LFO_RATE] = nrpn(37, 150, 0.5f);
+        d.ctl[R_LFO_AMT] = nrpn(39, 127, 0.0f);
+        d.fixed = {{K_NRPN, 13, 0, "OSC MIX: OSC 1"},        {K_NRPN, 3, 0, "OSC 1 GLIDE: 0"},     {K_NRPN, 19, 1, "FILTER: 4-POLE"},
+                   {K_NRPN, 21, 0, "FILTER ENV VEL: 0"},     {K_NRPN, 22, 0, "FILTER ENV DELAY: 0"}, {K_NRPN, 30, 127, "VCA ENV AMOUNT: 127"},
+                   {K_NRPN, 32, 0, "VCA ENV DELAY: 0"},      {K_NRPN, 38, 0, "LFO 1 SHAPE: TRIANGLE"}, {K_NRPN, 40, 1, "LFO 1 DEST: OSC 1 FREQ"},
+                   {K_NRPN, 41, 0, "LFO 1 CLOCK SYNC: OFF"}, {K_NRPN, 57, 0, "ENV 3 DEST: OFF"}};
+        v.push_back(d);
+    }
+    return v;
+}
+
+/* ========================================================================================== the plan === */
+const char *groupName(int g)
+{
+    static const char *n[kGroups] = {"WAVES", "FILTER", "SWEEP", "KEY TRACK", "FILTER ENV", "AMP ENV", "LFO", "VELOCITY", "DRIFT", "DRIVE"};
+    return g >= 0 && g < kGroups ? n[g] : "?";
+}
+const char *groupKey(int g)
+{
+    static const char *n[kGroups] = {"waves", "filter", "sweep", "keytrack", "filter_env", "amp_env", "lfo", "velocity", "drift", "drive"};
+    return g >= 0 && g < kGroups ? n[g] : "?";
+}
+
+std::string groupNeeds(const Device &d, int g)
+{
+    auto need = [&](int r) -> std::string { return d.ctl[(size_t)r].used() ? std::string() : std::string(roleName(r)); };
+    switch (g) {
+    case G_FILTER: return need(R_CUTOFF);
+    case G_SWEEP:
+        if (!d.ctl[R_CUTOFF].sendable())
+            return d.ctl[R_CUTOFF].used() ? "CUTOFF BY MIDI" : "CUTOFF";
+        return {};
+    case G_KEYTRACK: {
+        auto a = need(R_CUTOFF);
+        return a.empty() ? need(R_KEYTRACK) : a;
+    }
+    case G_FENV: {
+        for (int r : {R_CUTOFF, R_FENV_AMT, R_FENV_D})
+            if (!d.ctl[(size_t)r].used())
+                return roleName(r);
+        return {};
+    }
+    case G_AMP:
+        if (!d.ctl[R_AMP_A].used() && !d.ctl[R_AMP_R].used() && !(d.ctl[R_AMP_D].used() && d.ctl[R_AMP_S].used()))
+            return "AMP ATTACK";
+        return {};
+    case G_LFO: {
+        auto a = need(R_LFO_RATE);
+        return a.empty() ? need(R_LFO_AMT) : a;
+    }
+    case G_DRIVE: return need(R_DRIVE);
+    default: return {};
+    }
+}
+
+std::string percent(float v) { return std::to_string((int)std::lround(clamp01(v) * 100.0f)) + " %"; }
+float noteHz(float note) { return 440.0f * std::pow(2.0f, (note - 69.0f) / 12.0f); }
+
+namespace
+{
+std::string noteName(int n)
+{
+    static const char *nm[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    return std::string(nm[((n % 12) + 12) % 12]) + std::to_string(n / 12 - 1);
+}
+} // namespace
+
+std::vector<Step> makePlan(const Device &d, const std::array<bool, kGroups> &groups, int detail, const Timing &t)
+{
+    std::vector<Step> plan;
+    const float hs = std::max(0.25f, t.holdScale);
+    const float maxT = std::max(1.0f, t.maxTailS);
+    const bool hasWaves = !d.waves.empty() && d.ctl[R_WAVE].used();
+    const int saw = hasWaves ? d.sawIndex() : -1;
+    auto manual = [&](int r) { return d.ctl[(size_t)r].kind == K_MANUAL; };
+    auto has = [&](int r) { return d.ctl[(size_t)r].used(); };
+    /* a group with a knob to be turned by hand: the fewest steps (nobody turns a knob 85 times) */
+    auto det = [&](std::initializer_list<int> roles) {
+        for (int r : roles)
+            if (manual(r))
+                return -1;
+        return detail;
+    };
+    auto add = [&](Step s) {
+        if (s.name.empty())
+            s.name = groupName(s.group);
+        plan.push_back(std::move(s));
+    };
+    auto withSaw = [&](Step &s) {
+        if (saw >= 0)
+            s.sets.push_back({R_WAVE, (float)saw});
+    };
+
+    /* the noise floor: the input with the synth quiet */
+    {
+        Step s;
+        s.test = T_NOISE;
+        s.group = -1;
+        s.name = "NOISE FLOOR";
+        s.note = -1;
+        s.holdS = 1.5f;
+        s.tailS = 0.0f;
+        add(s);
+    }
+    if (groups[G_WAVES]) {
+        std::vector<int> notes;
+        const int dt = det({R_WAVE});
+        if (dt == D_QUICK)
+            notes = {36, 60, 84};
+        else if (dt == D_NORMAL)
+            notes = {24, 36, 48, 60, 72, 84};
+        else
+            for (int n = 24; n <= 96; n += 6)
+                notes.push_back(n);
+        const int nw = hasWaves ? (int)d.waves.size() : 1;
+        for (int w = 0; w < nw; ++w) {
+            if (hasWaves && w == offIndex(d))
+                continue;
+            for (int n : notes) {
+                Step s;
+                s.test = T_WAVE;
+                s.group = G_WAVES;
+                if (hasWaves)
+                    s.sets.push_back({R_WAVE, (float)w});
+                s.note = n;
+                s.holdS = 1.2f * hs;
+                s.tailS = 0.4f;
+                s.x = (float)w;
+                s.y = (float)n;
+                s.name = (hasWaves ? d.waves[(size_t)w].name : std::string("WAVE")) + " " + noteName(n);
+                add(s);
+            }
+        }
+    }
+    if (groups[G_FILTER] && groupNeeds(d, G_FILTER).empty()) {
+        const int dt = det({R_CUTOFF, R_RESO});
+        const auto cuts = spread(pick(dt, 9, 17, 33));
+        std::vector<float> resos = has(R_RESO) ? spread(pick(dt, 3, 5, 7)) : std::vector<float>{-1.0f};
+        Step ref;
+        ref.test = T_FREF;
+        ref.group = G_FILTER;
+        withSaw(ref);
+        ref.sets.push_back({R_CUTOFF, 1.0f});
+        if (has(R_RESO))
+            ref.sets.push_back({R_RESO, 0.0f});
+        ref.note = 36;
+        ref.holdS = 1.0f * hs;
+        ref.tailS = 0.3f;
+        ref.x = 1.0f;
+        ref.name = "FILTER REFERENCE (OPEN)";
+        add(ref);
+        /* (the knob turned by hand changes least often: the outer loop) */
+        std::vector<std::pair<float, float>> pairs;
+        if (manual(R_CUTOFF) && !manual(R_RESO))
+            for (float c : cuts)
+                for (float r : resos)
+                    pairs.push_back({c, r});
+        else
+            for (float r : resos)
+                for (float c : cuts)
+                    pairs.push_back({c, r});
+        for (auto [c, r] : pairs) {
+            Step s;
+            s.test = T_FILTER;
+            s.group = G_FILTER;
+            withSaw(s);
+            s.sets.push_back({R_CUTOFF, c});
+            if (r >= 0.0f)
+                s.sets.push_back({R_RESO, r});
+            s.note = 36;
+            s.holdS = 0.9f * hs;
+            s.tailS = 0.25f;
+            s.x = c;
+            s.y = r < 0.0f ? 0.0f : r;
+            s.name = "CUTOFF " + percent(c) + (r >= 0.0f ? "  RESO " + percent(r) : "");
+            add(s);
+        }
+        /* the filter on noise: smooth, every frequency at once (when the oscillator can be switched off) */
+        const int off = hasWaves ? offIndex(d) : -1;
+        if (dt > D_QUICK && off >= 0 && has(R_NOISE) && !manual(R_NOISE) && !manual(R_CUTOFF)) {
+            Step nr;
+            nr.test = T_FNOISE_REF;
+            nr.group = G_FILTER;
+            nr.sets = {{R_WAVE, (float)off}, {R_NOISE, 1.0f}, {R_CUTOFF, 1.0f}};
+            if (has(R_RESO))
+                nr.sets.push_back({R_RESO, 0.0f});
+            nr.note = 48;
+            nr.holdS = 1.5f * hs;
+            nr.tailS = 0.25f;
+            nr.x = 1.0f;
+            nr.name = "NOISE REFERENCE (OPEN)";
+            add(nr);
+            std::vector<float> nres = has(R_RESO) ? std::vector<float>{0.0f, 0.5f} : std::vector<float>{-1.0f};
+            for (float r : nres)
+                for (float c : cuts) {
+                    Step s = nr;
+                    s.test = T_FNOISE;
+                    s.sets = {{R_WAVE, (float)off}, {R_NOISE, 1.0f}, {R_CUTOFF, c}};
+                    if (r >= 0.0f)
+                        s.sets.push_back({R_RESO, r});
+                    s.holdS = 1.2f * hs;
+                    s.x = c;
+                    s.y = r < 0.0f ? 0.0f : r;
+                    s.name = "NOISE  CUTOFF " + percent(c) + (r >= 0.0f ? "  RESO " + percent(r) : "");
+                    add(s);
+                }
+        }
+    }
+    if (groups[G_SWEEP] && groupNeeds(d, G_SWEEP).empty()) {
+        std::vector<float> resos = has(R_RESO) && !manual(R_RESO) ? std::vector<float>{0.0f, 0.7f} : std::vector<float>{-1.0f};
+        for (float r : resos) {
+            Step s;
+            s.test = T_SWEEP;
+            s.group = G_SWEEP;
+            withSaw(s);
+            s.sets.push_back({R_CUTOFF, 0.0f});
+            if (r >= 0.0f)
+                s.sets.push_back({R_RESO, r});
+            s.note = 36;
+            s.holdS = (detail == D_FINE ? 16.0f : 8.0f) * hs;
+            s.tailS = 0.3f;
+            s.sweepRole = R_CUTOFF;
+            s.y = r < 0.0f ? 0.0f : r;
+            s.name = "CUTOFF SWEEP" + (r >= 0.0f ? "  RESO " + percent(r) : "");
+            add(s);
+        }
+    }
+    if (groups[G_KEYTRACK] && groupNeeds(d, G_KEYTRACK).empty()) {
+        const int dt = det({R_KEYTRACK, R_CUTOFF});
+        const auto kts = spread(pick(dt, 2, 3, 5));
+        std::vector<int> notes = dt == D_QUICK ? std::vector<int>{36, 84} : (dt == D_NORMAL ? std::vector<int>{36, 60, 84} : std::vector<int>{24, 36, 48, 60, 72, 84, 96});
+        for (float k : kts)
+            for (int n : notes) {
+                Step s;
+                s.test = T_KEYTRACK;
+                s.group = G_KEYTRACK;
+                withSaw(s);
+                s.sets.push_back({R_CUTOFF, 0.35f});
+                if (has(R_RESO))
+                    s.sets.push_back({R_RESO, 0.3f});
+                s.sets.push_back({R_KEYTRACK, k});
+                s.note = n;
+                s.holdS = 0.9f * hs;
+                s.tailS = 0.25f;
+                s.x = k;
+                s.y = (float)n;
+                s.name = "KEY TRACK " + percent(k) + "  " + noteName(n);
+                add(s);
+            }
+    }
+    if (groups[G_FENV] && groupNeeds(d, G_FENV).empty()) {
+        const int dt = det({R_FENV_D, R_FENV_A, R_CUTOFF, R_FENV_AMT});
+        const auto vals = spread(pick(dt, 3, 6, 11));
+        auto base = [&](Step &s) {
+            s.group = G_FENV;
+            withSaw(s);
+            s.sets.push_back({R_CUTOFF, 0.12f});
+            if (has(R_RESO))
+                s.sets.push_back({R_RESO, 0.2f});
+            s.sets.push_back({R_FENV_AMT, 1.0f});
+            s.note = 36;
+            s.holdUntil = U_PLATEAU;
+            s.holdS = std::min(maxT, 8.0f * hs);
+            s.tailS = 0.3f;
+        };
+        for (float v : vals) {
+            Step s;
+            base(s);
+            s.test = T_FENV_D;
+            if (has(R_FENV_A))
+                s.sets.push_back({R_FENV_A, 0.0f});
+            if (has(R_FENV_S))
+                s.sets.push_back({R_FENV_S, 0.0f});
+            s.sets.push_back({R_FENV_D, v});
+            s.x = v;
+            s.name = "FILTER DECAY " + percent(v);
+            add(s);
+        }
+        if (has(R_FENV_A))
+            for (float v : vals) {
+                Step s;
+                base(s);
+                s.test = T_FENV_A;
+                s.sets.push_back({R_FENV_A, v});
+                if (has(R_FENV_S))
+                    s.sets.push_back({R_FENV_S, 1.0f});
+                else
+                    s.sets.push_back({R_FENV_D, 1.0f});
+                s.x = v;
+                s.name = "FILTER ATTACK " + percent(v);
+                add(s);
+            }
+    }
+    if (groups[G_AMP] && groupNeeds(d, G_AMP).empty()) {
+        const int dt = det({R_AMP_A, R_AMP_D, R_AMP_S, R_AMP_R});
+        const auto vals = spread(pick(dt, 3, 8, 13));
+        auto base = [&](Step &s) {
+            s.group = G_AMP;
+            withSaw(s);
+            s.note = 48;
+            s.tailS = 0.3f;
+        };
+        if (has(R_AMP_A))
+            for (float v : vals) {
+                Step s;
+                base(s);
+                s.test = T_AMP_A;
+                s.sets.push_back({R_AMP_A, v});
+                if (has(R_AMP_S))
+                    s.sets.push_back({R_AMP_S, 1.0f});
+                if (has(R_AMP_R))
+                    s.sets.push_back({R_AMP_R, 0.0f});
+                s.holdUntil = U_PLATEAU;
+                s.holdS = maxT;
+                s.x = v;
+                s.name = "AMP ATTACK " + percent(v);
+                add(s);
+            }
+        if (has(R_AMP_D) && has(R_AMP_S))
+            for (float v : vals) {
+                Step s;
+                base(s);
+                s.test = T_AMP_D;
+                if (has(R_AMP_A))
+                    s.sets.push_back({R_AMP_A, 0.0f});
+                s.sets.push_back({R_AMP_S, 0.0f});
+                s.sets.push_back({R_AMP_D, v});
+                if (has(R_AMP_R))
+                    s.sets.push_back({R_AMP_R, 0.0f});
+                s.holdUntil = U_SILENCE;
+                s.holdS = maxT;
+                s.x = v;
+                s.name = "AMP DECAY " + percent(v);
+                add(s);
+            }
+        if (has(R_AMP_R))
+            for (float v : vals) {
+                Step s;
+                base(s);
+                s.test = T_AMP_R;
+                if (has(R_AMP_A))
+                    s.sets.push_back({R_AMP_A, 0.0f});
+                if (has(R_AMP_S))
+                    s.sets.push_back({R_AMP_S, 1.0f});
+                s.sets.push_back({R_AMP_R, v});
+                s.holdS = 0.6f;
+                s.tailUntil = U_SILENCE;
+                s.tailS = maxT;
+                s.x = v;
+                s.name = "AMP RELEASE " + percent(v);
+                add(s);
+            }
+    }
+    if (groups[G_LFO] && groupNeeds(d, G_LFO).empty()) {
+        const int dt = det({R_LFO_RATE, R_LFO_AMT});
+        for (float v : spread(pick(dt, 3, 8, 13))) {
+            Step s;
+            s.test = T_LFO;
+            s.group = G_LFO;
+            withSaw(s);
+            s.sets.push_back({R_LFO_AMT, 0.15f});
+            s.sets.push_back({R_LFO_RATE, v});
+            s.note = 60;
+            s.holdS = (v < 0.2f ? 8.0f : (detail == D_FINE ? 6.0f : 4.0f)) * hs;
+            s.tailS = 0.2f;
+            s.x = v;
+            s.name = "LFO RATE " + percent(v);
+            add(s);
+        }
+    }
+    if (groups[G_VELO]) {
+        std::vector<int> vels = detail == D_QUICK ? std::vector<int>{32, 80, 127} : (detail == D_NORMAL ? std::vector<int>{16, 32, 48, 64, 80, 96, 112, 127} : std::vector<int>{});
+        if (vels.empty())
+            for (int v = 8; v <= 128; v += 8)
+                vels.push_back(std::min(127, v));
+        for (int v : vels) {
+            Step s;
+            s.test = T_VELO;
+            s.group = G_VELO;
+            withSaw(s);
+            s.note = 60;
+            s.velocity = v;
+            s.holdS = 0.8f * hs;
+            s.tailS = 0.3f;
+            s.x = (float)v / 127.0f;
+            s.name = "VELOCITY " + std::to_string(v);
+            add(s);
+        }
+    }
+    if (groups[G_DRIFT]) {
+        const int n = pick(detail, 8, 16, 32);
+        for (int i = 0; i < n; ++i) {
+            Step s;
+            s.test = T_DRIFT;
+            s.group = G_DRIFT;
+            withSaw(s);
+            s.note = 48;
+            s.holdS = 0.6f * hs;
+            s.tailS = 0.25f;
+            s.x = (float)i;
+            s.name = "DRIFT " + std::to_string(i + 1) + " / " + std::to_string(n);
+            add(s);
+        }
+    }
+    if (groups[G_DRIVE] && groupNeeds(d, G_DRIVE).empty()) {
+        for (float v : spread(pick(det({R_DRIVE}), 3, 5, 9))) {
+            Step s;
+            s.test = T_DRIVE;
+            s.group = G_DRIVE;
+            withSaw(s);
+            s.sets.push_back({R_DRIVE, v});
+            s.note = 36;
+            s.holdS = 0.9f * hs;
+            s.tailS = 0.25f;
+            s.x = v;
+            s.name = "DRIVE " + percent(v);
+            add(s);
+        }
+    }
+
+    /* knobs turned by hand: a step waits for GO when one of them is to be somewhere else than in the step before */
+    std::array<float, kRoles> state;
+    state.fill(-1.0f);
+    for (auto &s : plan) {
+        std::array<float, kRoles> want;
+        for (int r = 0; r < kRoles; ++r)
+            want[(size_t)r] = d.ctl[(size_t)r].base;
+        for (auto &st : s.sets)
+            want[(size_t)st.role] = st.v;
+        std::string prompt;
+        for (int r = 0; r < kRoles; ++r) {
+            if (!manual(r) || std::fabs(want[(size_t)r] - state[(size_t)r]) < 1.0e-4f)
+                continue;
+            std::string what = r == R_WAVE && hasWaves ? d.waves[(size_t)std::clamp((int)want[(size_t)r], 0, (int)d.waves.size() - 1)].name : percent(want[(size_t)r]);
+            prompt += (prompt.empty() ? "" : ", ") + std::string(roleName(r)) + " to " + what;
+            state[(size_t)r] = want[(size_t)r];
+        }
+        if (!prompt.empty()) {
+            s.manual = true;
+            s.prompt = "Turn " + prompt;
+        }
+    }
+    return plan;
+}
+
+double estimateSeconds(const std::vector<Step> &plan, const Timing &t)
+{
+    double s = 0.0;
+    for (auto &st : plan) {
+        s += t.settleS + t.preS + t.gapS;
+        s += st.holdUntil == U_FIXED ? st.holdS : std::min(st.holdS, 3.0f);
+        s += st.tailUntil == U_FIXED ? st.tailS : std::min(st.tailS, 2.5f);
+        if (st.manual)
+            s += 8.0;
+    }
+    return s;
+}
+
+/* ============================================================================================== MIDI === */
+void controlMessages(const Control &c, int channel, int v, std::vector<Msg> &out)
+{
+    const uint8_t st = (uint8_t)(0xB0 | ((channel - 1) & 15));
+    if (c.kind == K_CC) {
+        out.push_back({{st, (uint8_t)(c.number & 127), (uint8_t)std::clamp(v, 0, 127)}});
+    } else if (c.kind == K_NRPN) {
+        v = std::clamp(v, 0, c.msbOnly ? 127 : 16383);
+        out.push_back({{st, 99, (uint8_t)((c.number >> 7) & 127)}});
+        out.push_back({{st, 98, (uint8_t)(c.number & 127)}});
+        if (c.msbOnly)
+            out.push_back({{st, 6, (uint8_t)v}});
+        else {
+            out.push_back({{st, 6, (uint8_t)((v >> 7) & 127)}});
+            out.push_back({{st, 38, (uint8_t)(v & 127)}});
+        }
+    }
+}
+
+void fixedMessages(const Fixed &f, int channel, std::vector<Msg> &out)
+{
+    Control c;
+    c.kind = f.kind;
+    c.number = f.number;
+    controlMessages(c, channel, f.value, out);
+}
+
+/* ============================================================================================ Runner === */
+void Runner::prepare(double sampleRate, float maxStepSeconds)
+{
+    sr = sampleRate > 0.0 ? sampleRate : 48000.0;
+    maxLen = (int)(sr * (double)maxStepSeconds);
+    for (auto &t : slots) {
+        t.l.assign((size_t)maxLen, 0.0f);
+        t.r.assign((size_t)maxLen, 0.0f);
+    }
+    for (auto &s : slotState)
+        s = 0;
+    win.assign((size_t)std::max(16, (int)(sr * 0.02)), 0.0f);
+    msgs.reserve(1024);
+}
+
+bool Runner::start(const Device &d, std::vector<Step> plan, int ch, const Timing &t)
+{
+    if (state.load() == RUNNING || state.load() == WAIT_GO || maxLen <= 0)
+        return false;
+    dev = d;
+    steps = std::move(plan);
+    tim = t;
+    channel = std::clamp(ch, 1, 16);
+    lastRaw.fill(-1);
+    for (auto &s : slotState)
+        s = 0;
+    stopReq = false;
+    goReq = false;
+    skipReq = false;
+    paused = false;
+    cur = -1;
+    slot = -1;
+    phase = P_START;
+    stepsTotal = (int)steps.size();
+    stepIndex = -1;
+    stepProgress = 0.0f;
+    clipped = false;
+    midiSent = 0;
+    state = RUNNING;
+    return true;
+}
+
+float Runner::windowDb() const { return winCount > 0 ? toDb(winSum / (double)winCount) : -140.0f; }
+
+void Runner::beginStep(MidiSink &out, int offset)
+{
+    const Step &s = steps[(size_t)cur];
+    msgs.clear();
+    /* the fixed settings: at the start, and now and then again (a synth that was touched in between) */
+    if (cur == 0 || cur % 25 == 0)
+        for (auto &f : dev.fixed)
+            fixedMessages(f, channel, msgs);
+    std::array<float, kRoles> want;
+    for (int r = 0; r < kRoles; ++r)
+        want[(size_t)r] = dev.ctl[(size_t)r].base;
+    for (auto &st : s.sets)
+        want[(size_t)st.role] = st.v;
+    if (s.sweepRole >= 0)
+        want[(size_t)s.sweepRole] = s.sweepFrom;
+    for (int r = 0; r < kRoles; ++r) {
+        const Control &c = dev.ctl[(size_t)r];
+        if (!c.sendable())
+            continue;
+        int raw;
+        if (r == R_WAVE && !dev.waves.empty())
+            raw = dev.waves[(size_t)std::clamp((int)std::lround(want[(size_t)r]), 0, (int)dev.waves.size() - 1)].value;
+        else
+            raw = c.raw(want[(size_t)r]);
+        if (raw != lastRaw[(size_t)r] || cur % 25 == 0) {
+            controlMessages(c, channel, raw, msgs);
+            lastRaw[(size_t)r] = raw;
+        }
+    }
+    for (auto &m : msgs)
+        out.send(offset, m);
+    midiSent += (int)msgs.size();
+}
+
+void Runner::finishStep(bool truncated)
+{
+    if (slot >= 0) {
+        auto &t = slots[(size_t)slot];
+        t.length = recPos;
+        t.truncated = truncated;
+        if (steps[(size_t)cur].test == T_NOISE && noiseN > 0)
+            floorDb = std::max(-120.0f, toDb(noiseAcc / (double)noiseN));
+        slotState[(size_t)slot] = 2;
+        slot = -1;
+    }
+}
+
+void Runner::process(const float *const *in, int nch, int n, MidiSink &out)
+{
+    /* the level, always (the meter, LEVEL CHECK) */
+    float pk = 0.0f;
+    for (int c = 0; c < std::min(nch, 2); ++c)
+        for (int i = 0; i < n; ++i)
+            pk = std::max(pk, std::fabs(in[c][i]));
+    const float now = ampDb(pk);
+    const float lv = levelDb.load();
+    levelDb = now > lv ? now : std::max(now, lv - (float)n / (float)sr * 20.0f);
+    if (pk > 0.999f && (state == RUNNING || state == WAIT_GO))
+        clipped = true;
+
+    const int st = state.load();
+    if (st != RUNNING && st != WAIT_GO)
+        return;
+    const auto noteOff = [&](int off) {
+        const Step &s = steps[(size_t)cur];
+        if (s.note >= 0) {
+            Msg m{{(uint8_t)(0x80 | ((channel - 1) & 15)), (uint8_t)s.note, 0}};
+            out.send(off, m);
+        }
+    };
+    if (stopReq.exchange(false)) {
+        if (cur >= 0 && cur < (int)steps.size() && (phase == P_HOLD))
+            noteOff(0);
+        out.send(0, Msg{{(uint8_t)(0xB0 | ((channel - 1) & 15)), 123, 0}});
+        if (slot >= 0)
+            slotState[(size_t)slot] = 0, slot = -1;
+        phase = P_END;
+        state = IDLE;
+        stepIndex = -1;
+        return;
+    }
+    if (skipReq.exchange(false) && cur >= 0 && phase != P_GAP && phase != P_START) {
+        if (phase == P_HOLD)
+            noteOff(0);
+        if (slot >= 0)
+            slotState[(size_t)slot] = 0, slot = -1;
+        if (state == WAIT_GO)
+            state = RUNNING;
+        phase = P_GAP;
+        phasePos = 0;
+        phaseLen = (int64_t)(tim.gapS * sr);
+    }
+    const float thresh = std::max(floorDb.load() + 10.0f, -80.0f);
+    const int check = std::max(1, (int)(sr * 0.01));   /* every 10 ms: settled? died away? */
+    const int wsz = (int)win.size();
+
+    for (int i = 0; i < n; ++i) {
+        if (phase == P_START) {
+            ++cur;
+            if (cur >= (int)steps.size()) {
+                out.send(i, Msg{{(uint8_t)(0xB0 | ((channel - 1) & 15)), 123, 0}});
+                phase = P_END;
+                state = DONE;
+                stepIndex = (int)steps.size();
+                return;
+            }
+            stepIndex = cur;
+            stepProgress = 0.0f;
+            beginStep(out, i);
+            phase = P_SETTLE;
+            phasePos = 0;
+            phaseLen = (int64_t)(tim.settleS * sr);
+        }
+        if (phase == P_END)
+            return;
+        const Step &s = steps[(size_t)cur];
+        const float l = in[0][i], r = nch > 1 ? in[1][i] : l;
+        switch (phase) {
+        case P_SETTLE:
+            if (++phasePos >= phaseLen) {
+                if (s.manual) {
+                    phase = P_WAITGO;
+                    state = WAIT_GO;
+                } else
+                    phase = P_WAITSLOT;
+            }
+            break;
+        case P_WAITGO:
+            if (goReq.exchange(false)) {
+                state = RUNNING;
+                phase = P_WAITSLOT;
+            }
+            break;
+        case P_WAITSLOT:
+            if (paused.load())
+                break;
+            for (int k = 0; k < kSlots; ++k)
+                if (slotState[(size_t)k].load() == 0) {
+                    slot = k;
+                    slotState[(size_t)k] = 1;
+                    break;
+                }
+            if (slot >= 0) {
+                auto &t = slots[(size_t)slot];
+                t.step = cur;
+                t.length = t.noteOn = t.noteOff = 0;
+                t.truncated = false;
+                recPos = 0;
+                std::fill(win.begin(), win.end(), 0.0f);
+                winPos = winCount = 0;
+                winSum = 0.0;
+                quietRun = steadyRun = 0;
+                lastWin = -200.0f;
+                peakSeen = -200.0f;
+                noiseAcc = 0.0;
+                noiseN = 0;
+                phase = P_PRE;
+                phasePos = 0;
+                phaseLen = std::max<int64_t>(1, (int64_t)(tim.preS * sr));
+            }
+            break;
+        default: break;
+        }
+        if (phase == P_PRE || phase == P_HOLD || phase == P_TAIL) {
+            auto &t = slots[(size_t)slot];
+            if (recPos < maxLen) {
+                t.l[(size_t)recPos] = l;
+                t.r[(size_t)recPos] = r;
+                ++recPos;
+            }
+            const float p = 0.5f * (l * l + r * r);
+            winSum += (double)p - (double)win[(size_t)winPos];
+            win[(size_t)winPos] = p;
+            winPos = (winPos + 1) % wsz;
+            winCount = std::min(winCount + 1, wsz);
+            if (s.test == T_NOISE && phase == P_HOLD) {
+                noiseAcc += p;
+                ++noiseN;
+            }
+            ++phasePos;
+            const bool full = recPos >= maxLen;
+            const bool tick = phasePos % check == 0;
+            float wdb = -200.0f;
+            if (tick) {
+                wdb = windowDb();
+                peakSeen = std::max(peakSeen, wdb);
+            }
+            if (phase == P_PRE) {
+                if (phasePos >= phaseLen) {
+                    if (s.note >= 0) {
+                        out.send(i, Msg{{(uint8_t)(0x90 | ((channel - 1) & 15)), (uint8_t)s.note, (uint8_t)std::clamp(s.velocity, 1, 127)}});
+                        ++midiSent;
+                    }
+                    t.noteOn = recPos;
+                    phase = P_HOLD;
+                    phasePos = 0;
+                    phaseLen = std::max<int64_t>(1, (int64_t)(s.holdS * sr));
+                    sweepLast = -1;
+                }
+            } else if (phase == P_HOLD) {
+                stepProgress = 0.75f * (float)phasePos / (float)phaseLen;
+                /* a knob turned while the note is held: a new value every 5 ms */
+                if (s.sweepRole >= 0 && phasePos % std::max(1, (int)(sr * 0.005)) == 1) {
+                    const Control &c = dev.ctl[(size_t)s.sweepRole];
+                    const float f = (float)phasePos / (float)phaseLen;
+                    const int raw = c.raw(s.sweepFrom + (s.sweepTo - s.sweepFrom) * f);
+                    if (raw != sweepLast && c.sendable()) {
+                        msgs.clear();
+                        controlMessages(c, channel, raw, msgs);
+                        for (auto &m : msgs)
+                            out.send(i, m);
+                        sweepLast = raw;
+                        lastRaw[(size_t)s.sweepRole] = raw;
+                    }
+                }
+                bool done = phasePos >= phaseLen || full;
+                bool trunc = (phasePos >= phaseLen && s.holdUntil != U_FIXED) || full;
+                const double el = (double)phasePos / sr;
+                if (tick && s.holdUntil == U_PLATEAU && el > 0.12) {
+                    /* settled: no longer rising (or falling) more than a quarter dB in 10 ms, for 150 ms */
+                    if (wdb > thresh + 6.0f && std::fabs(wdb - lastWin) < 0.25f)
+                        ++steadyRun;
+                    else
+                        steadyRun = 0;
+                    lastWin = wdb;
+                    if (steadyRun >= 15)
+                        done = true, trunc = false;
+                }
+                if (tick && s.holdUntil == U_SILENCE && el > 0.05) {
+                    quietRun = (wdb < thresh && (peakSeen > thresh + 10.0f || el > 1.0)) ? quietRun + 1 : 0;
+                    if (quietRun >= 15)
+                        done = true, trunc = false;
+                }
+                if (done) {
+                    if (s.note >= 0) {
+                        noteOff(i);
+                        ++midiSent;
+                    }
+                    t.noteOff = recPos;
+                    t.truncated = trunc;
+                    phase = P_TAIL;
+                    phasePos = 0;
+                    phaseLen = std::max<int64_t>(0, (int64_t)(s.tailS * sr));
+                    quietRun = 0;
+                    if (phaseLen == 0) {
+                        finishStep(t.truncated);
+                        phase = P_GAP;
+                        phasePos = 0;
+                        phaseLen = (int64_t)(tim.gapS * sr);
+                    }
+                }
+            } else {
+                stepProgress = 0.75f + 0.25f * (float)phasePos / (float)std::max<int64_t>(1, phaseLen);
+                bool done = phasePos >= phaseLen || full;
+                bool trunc = t.truncated || (phasePos >= phaseLen && s.tailUntil == U_SILENCE) || full;
+                if (tick && s.tailUntil == U_SILENCE && (double)phasePos / sr > 0.03) {
+                    quietRun = wdb < thresh ? quietRun + 1 : 0;
+                    if (quietRun >= 15)
+                        done = true, trunc = t.truncated;
+                }
+                if (done) {
+                    finishStep(trunc);
+                    phase = P_GAP;
+                    phasePos = 0;
+                    phaseLen = (int64_t)(tim.gapS * sr);
+                }
+            }
+        } else if (phase == P_GAP) {
+            if (++phasePos >= phaseLen)
+                phase = P_START;
+        }
+    }
+}
+
+int Runner::fetch()
+{
+    int best = -1;
+    for (int k = 0; k < kSlots; ++k)
+        if (slotState[(size_t)k].load() == 2 && (best < 0 || slots[(size_t)k].step < slots[(size_t)best].step))
+            best = k;
+    if (best >= 0)
+        slotState[(size_t)best] = 3;
+    return best;
+}
+
+/* ========================================================================================== analysis === */
+float bandCentre(int b) { return 1000.0f * std::pow(2.0f, (float)(b - 17) / 3.0f); }   /* (20 Hz .. 20 kHz: 31 bands) */
+
+namespace
+{
+void fft(std::vector<std::complex<float>> &a)
+{
+    const size_t n = a.size();
+    for (size_t i = 1, j = 0; i < n; ++i) {
+        size_t bit = n >> 1;
+        for (; j & bit; bit >>= 1)
+            j ^= bit;
+        j ^= bit;
+        if (i < j)
+            std::swap(a[i], a[j]);
+    }
+    for (size_t len = 2; len <= n; len <<= 1) {
+        const float ang = -2.0f * PI / (float)len;
+        const std::complex<float> wl(std::cos(ang), std::sin(ang));
+        for (size_t i = 0; i < n; i += len) {
+            std::complex<float> w(1.0f, 0.0f);
+            for (size_t j = 0; j < len / 2; ++j) {
+                auto u = a[i + j], v = a[i + j + len / 2] * w;
+                a[i + j] = u + v;
+                a[i + j + len / 2] = u - v;
+                w *= wl;
+            }
+        }
+    }
+}
+
+/* the magnitude spectrum of a stretch (Hann), as amplitudes (a full-scale sine: 1) */
+std::vector<float> spectrum(const float *x, int len, int &nfft)
+{
+    nfft = 1;
+    while (nfft * 2 <= len && nfft < 65536)
+        nfft *= 2;
+    std::vector<std::complex<float>> a((size_t)nfft);
+    double wsum = 0.0;
+    for (int i = 0; i < nfft; ++i) {
+        const float w = 0.5f - 0.5f * std::cos(2.0f * PI * (float)i / (float)(nfft - 1));
+        wsum += w;
+        a[(size_t)i] = {x[i] * w, 0.0f};
+    }
+    fft(a);
+    std::vector<float> m((size_t)nfft / 2);
+    for (int i = 0; i < nfft / 2; ++i)
+        m[(size_t)i] = (float)(2.0 * std::abs(a[(size_t)i]) / wsum);
+    return m;
+}
+
+float magAt(const std::vector<float> &m, float bin)
+{
+    /* the highest bin within one of the point (a harmonic's peak, wherever the window put it) */
+    const int b = (int)std::lround(bin);
+    float best = 0.0f;
+    for (int k = b - 1; k <= b + 1; ++k)
+        if (k > 0 && k < (int)m.size())
+            best = std::max(best, m[(size_t)k]);
+    return best;
+}
+
+float pitchOfSegment(const float *x, int len, double sr, float expect)
+{
+    /* YIN's difference function around the expected period (half to double) */
+    const int P = (int)(sr / std::max(10.0f, expect));
+    const int lo = std::max(2, (int)(P / 2.2)), hi = std::min(len / 2, (int)(P * 2.2));
+    if (hi <= lo + 2)
+        return 0.0f;
+    const int W = len - hi;
+    std::vector<double> d((size_t)hi + 2, 0.0);
+    for (int tau = 1; tau <= hi + 1; ++tau) {
+        double s = 0.0;
+        for (int i = 0; i < W; i += 1) {
+            const double v = (double)x[i] - (double)x[i + tau];
+            s += v * v;
+        }
+        d[(size_t)tau] = s;
+    }
+    std::vector<double> cm((size_t)hi + 2, 1.0);
+    double run = 0.0;
+    for (int tau = 1; tau <= hi + 1; ++tau) {
+        run += d[(size_t)tau];
+        cm[(size_t)tau] = run > 0.0 ? d[(size_t)tau] * (double)tau / run : 1.0;
+    }
+    int best = -1;
+    for (int tau = lo; tau <= hi; ++tau)
+        if (cm[(size_t)tau] < 0.15 && cm[(size_t)tau] <= cm[(size_t)tau - 1] && cm[(size_t)tau] <= cm[(size_t)tau + 1]) {
+            best = tau;
+            break;
+        }
+    if (best < 0) {
+        double mn = 1e9;
+        for (int tau = lo; tau <= hi; ++tau)
+            if (cm[(size_t)tau] < mn)
+                mn = cm[(size_t)tau], best = tau;
+    }
+    const double a = cm[(size_t)best - 1], b = cm[(size_t)best], c = cm[(size_t)best + 1];
+    const double den = a - 2.0 * b + c;
+    const double off = std::fabs(den) > 1e-12 ? 0.5 * (a - c) / den : 0.0;
+    return (float)(sr / ((double)best + std::clamp(off, -1.0, 1.0)));
+}
+
+float percentile(std::vector<float> v, float q)
+{
+    if (v.empty())
+        return 0.0f;
+    std::sort(v.begin(), v.end());
+    return v[(size_t)std::clamp((int)std::lround(q * (float)(v.size() - 1)), 0, (int)v.size() - 1)];
+}
+
+/* the slope of the level (dB per ms) between two levels below a start, fitted; 60 dB at that slope */
+float t60(const std::vector<float> &env, int from, int to, float top)
+{
+    double sx = 0, sy = 0, sxx = 0, sxy = 0;
+    int cnt = 0;
+    for (int k = from; k < to && k < (int)env.size(); ++k) {
+        const float e = env[(size_t)k];
+        if (e <= top - 3.0f && e >= top - 30.0f) {
+            sx += k, sy += e, sxx += (double)k * k, sxy += (double)k * e;
+            ++cnt;
+        }
+    }
+    if (cnt < 4)
+        return 0.0f;
+    const double den = cnt * sxx - sx * sx;
+    if (std::fabs(den) < 1e-9)
+        return 0.0f;
+    const double slope = (cnt * sxy - sx * sy) / den;   /* dB per frame (1 ms) */
+    return slope < -1e-4 ? (float)(60.0 / -slope) : 0.0f;
+}
+} // namespace
+
+std::vector<float> monoOf(const Take &t)
+{
+    std::vector<float> m((size_t)t.length);
+    double el = 0.0, er = 0.0;
+    for (int i = 0; i < t.length; ++i)
+        el += (double)t.l[(size_t)i] * t.l[(size_t)i], er += (double)t.r[(size_t)i] * t.r[(size_t)i];
+    const bool onlyL = er < el * 0.001, onlyR = el < er * 0.001;
+    for (int i = 0; i < t.length; ++i)
+        m[(size_t)i] = onlyL ? t.l[(size_t)i] : (onlyR ? t.r[(size_t)i] : 0.5f * (t.l[(size_t)i] + t.r[(size_t)i]));
+    return m;
+}
+
+Analysis analyse(const std::vector<float> &x, double sr, const Take &t, const Step &s, float floorDb)
+{
+    Analysis a;
+    a.harm.fill(-120.0f);
+    a.bands.fill(-120.0f);
+    a.truncated = t.truncated;
+    const int N = (int)x.size();
+    if (N < 256)
+        return a;
+    a.valid = true;
+    double pk = 0.0;
+    for (float v : x)
+        pk = std::max(pk, (double)std::fabs(v));
+    a.peakDb = ampDb(pk);
+    a.clipped = pk > 0.999;
+
+    /* the level, every millisecond (a 4 ms window) */
+    const int hop = std::max(1, (int)(sr / 1000.0)), wl = hop * 4;
+    std::vector<float> env;
+    env.reserve((size_t)(N / hop + 1));
+    for (int c = 0; c + wl <= N; c += hop) {
+        double p = 0.0;
+        for (int i = c; i < c + wl; ++i)
+            p += (double)x[(size_t)i] * x[(size_t)i];
+        env.push_back(toDb(p / wl));
+    }
+    const int nE = (int)env.size();
+    const int on = t.noteOn / hop, off = std::max(on + 1, t.noteOff / hop);
+    float emax = -140.0f;
+    int kmax = on;
+    for (int k = on; k < nE; ++k)
+        if (env[(size_t)k] > emax)
+            emax = env[(size_t)k], kmax = k;
+    const float thresh = std::max(floorDb + 10.0f, -80.0f);
+    a.silent = emax < thresh + 3.0f;
+    if (s.test == T_NOISE) {
+        double p = 0.0;
+        for (float v : x)
+            p += (double)v * v;
+        a.rmsDb = toDb(p / N);
+        a.silent = true;
+        return a;
+    }
+    if (a.silent)
+        return a;
+
+    /* when the sound starts: the first time it is 12 dB over the floor (and within 40 dB of its peak) */
+    int kon = on;
+    for (int k = on; k < nE; ++k)
+        if (env[(size_t)k] > std::max(thresh + 2.0f, emax - 40.0f)) {
+            kon = k;
+            break;
+        }
+    a.latencyMs = (float)(kon - on);
+    /* the attack: 10 % to 90 % of the peak's amplitude (-20 dB, -0.9 dB) */
+    int k10 = -1, k90 = -1;
+    for (int k = kon; k <= kmax; ++k) {
+        if (k10 < 0 && env[(size_t)k] >= emax - 20.0f)
+            k10 = k;
+        if (k90 < 0 && env[(size_t)k] >= emax - 0.92f)
+            k90 = k;
+    }
+    if (k10 >= 0 && k90 >= 0) {
+        a.attackMs = (float)(k90 - k10);
+        a.riseMs = (float)(k90 - kon);
+    }
+    /* the decay (while the note is held): from the peak to 20 dB below it */
+    const int holdEnd = std::min(off, nE - 1);
+    for (int k = kmax; k < holdEnd; ++k)
+        if (env[(size_t)k] < emax - 20.0f) {
+            a.decayMs = (float)(k - kmax);
+            break;
+        }
+    a.decay60Ms = t60(env, kmax, holdEnd, emax);
+    const float atOff = env[(size_t)std::max(0, std::min(holdEnd - 2, nE - 1))];
+    a.sustainDb = atOff - emax;
+    /* the release: from the note off to 20 dB below its level then */
+    if (off < nE - 2) {
+        for (int k = off; k < nE; ++k)
+            if (env[(size_t)k] < atOff - 20.0f) {
+                a.releaseMs = (float)(k - off);
+                break;
+            }
+        a.release60Ms = t60(env, off, nE, atOff);
+    }
+    /* filter envelopes: the level falls (or rises) to where it settles: when 90 % of the way (in dB) is gone */
+    if (s.test == T_FENV_D || s.test == T_FENV_A) {
+        const float endLv = env[(size_t)std::max(kmax, holdEnd - 5)];
+        if (s.test == T_FENV_D) {
+            for (int k = kmax; k < holdEnd; ++k)
+                if (env[(size_t)k] <= emax - 0.9f * (emax - endLv)) {
+                    a.decayMs = (float)(k - kmax);
+                    break;
+                }
+        }
+    }
+
+    /* the steady part: from a quarter into the note (at least 80 ms after the start) to just before the note off */
+    const int sOn = kon * hop;
+    const int holdLen = t.noteOff - sOn;
+    int segA = sOn + std::max((int)(sr * 0.08), holdLen / 4), segB = t.noteOff - (int)(sr * 0.02);
+    if (s.test == T_AMP_D || s.test == T_FENV_D || s.test == T_AMP_R) {
+        /* (a dying sound: right after its peak) */
+        segA = kmax * hop + (int)(sr * 0.005);
+        segB = std::min(t.noteOff, segA + (int)(sr * 0.25));
+    }
+    if (segB - segA < 2048) {
+        segA = std::max(0, sOn);
+        segB = std::min(N, segA + 8192);
+    }
+    if (segB - segA >= 1024) {
+        const int len = std::min(segB - segA, 65536);
+        double p = 0.0;
+        for (int i = segA; i < segA + len; ++i)
+            p += (double)x[(size_t)i] * x[(size_t)i];
+        a.rmsDb = toDb(p / len);
+        int nfft = 0;
+        const auto m = spectrum(x.data() + segA, len, nfft);
+        const float binHz = (float)(sr / nfft);
+        /* third-octave bands; the centroid */
+        std::array<double, kBands> bp{};
+        double cs = 0.0, ws = 0.0;
+        for (int k = 1; k < (int)m.size(); ++k) {
+            const float f = (float)k * binHz;
+            const double pw = (double)m[(size_t)k] * m[(size_t)k];
+            cs += pw * f, ws += pw;
+            const int b = (int)std::lround(3.0f * std::log2(f / 1000.0f)) + 17;
+            if (b >= 0 && b < kBands)
+                bp[(size_t)b] += pw;
+        }
+        for (int b = 0; b < kBands; ++b)
+            a.bands[(size_t)b] = toDb(bp[(size_t)b] * 0.5);
+        a.centroidHz = ws > 0.0 ? (float)(cs / ws) : 0.0f;
+        /* the pitch: the strongest sum of the first eight harmonics within a semitone of the note, to a cent */
+        const bool pitched = s.note >= 0 && s.test != T_FNOISE && s.test != T_FNOISE_REF;
+        if (pitched) {
+            const float fe = noteHz((float)s.note);
+            float bestF = fe, bestS = -1e9f;
+            for (int c = -100; c <= 100; ++c) {
+                const float f = fe * std::pow(2.0f, (float)c / 1200.0f);
+                float sum = 0.0f;
+                for (int h = 1; h <= 8; ++h) {
+                    const float bin = f * (float)h / binHz;
+                    if (bin >= (float)m.size() - 2)
+                        break;
+                    sum += ampDb(magAt(m, bin) + 1e-9f) / (float)h;
+                }
+                if (sum > bestS)
+                    bestS = sum, bestF = f;
+            }
+            /* then finer: the pitch from the time signal itself (YIN), near the spectrum's answer */
+            const float y = pitchOfSegment(x.data() + segA, std::min(len, (int)(sr * 0.2)), sr, bestF);
+            a.f0 = (y > 0.0f && std::fabs(1200.0f * std::log2(y / bestF)) < 30.0f) ? y : bestF;
+            a.cents = 1200.0f * std::log2(a.f0 / fe);
+            for (int h = 1; h <= 400; ++h) {
+                const float fh = a.f0 * (float)h, bin = fh / binHz;
+                if (fh > 18000.0f || bin >= (float)m.size() - 2)
+                    break;
+                a.partials.push_back(ampDb(magAt(m, bin)));
+                if (h <= kHarm)
+                    a.harm[(size_t)h - 1] = a.partials.back();
+            }
+        }
+    }
+
+    /* a vibrato or tremolo (the LFO tests): the pitch every 10 ms, its swings' rate and depth */
+    if (s.test == T_LFO && a.f0 > 0.0f) {
+        const int fl = (int)(sr * 0.04), fh = (int)(sr * 0.01);
+        std::vector<float> c;
+        for (int p = sOn + (int)(sr * 0.05); p + fl < t.noteOff; p += fh) {
+            const float f = pitchOfSegment(x.data() + p, fl, sr, a.f0);
+            if (f > 0.0f)
+                c.push_back(1200.0f * std::log2(f / a.f0));
+        }
+        std::vector<float> lv;
+        for (int k = kon + 50; k < holdEnd; ++k)
+            lv.push_back(env[(size_t)k]);
+        auto rateOf = [](const std::vector<float> &v, float hyst, float stepMs) {
+            if (v.size() < 8)
+                return 0.0f;
+            float mean = 0.0f;
+            for (float q : v)
+                mean += q;
+            mean /= (float)v.size();
+            int cross = 0, state = 0, first = -1, last = -1;
+            for (size_t i = 0; i < v.size(); ++i) {
+                const float q = v[i] - mean;
+                const int sNow = q > hyst ? 1 : (q < -hyst ? -1 : 0);
+                if (sNow != 0 && sNow != state) {
+                    if (state != 0) {
+                        ++cross;
+                        if (first < 0)
+                            first = (int)i;
+                        last = (int)i;
+                    }
+                    state = sNow;
+                }
+            }
+            if (cross < 2 || last <= first)
+                return 0.0f;
+            return (float)(cross - 1) * 0.5f / ((float)(last - first) * stepMs / 1000.0f);
+        };
+        a.modCents = 0.5f * (percentile(c, 0.95f) - percentile(c, 0.05f));
+        a.modDb = 0.5f * (percentile(lv, 0.95f) - percentile(lv, 0.05f));
+        if (a.modCents >= 4.0f)
+            a.modHz = rateOf(c, std::max(2.0f, a.modCents * 0.3f), 10.0f);
+        else if (a.modDb >= 0.75f)
+            a.modHz = rateOf(lv, std::max(0.3f, a.modDb * 0.3f), 1.0f);
+    }
+    return a;
+}
+
+void filterResponse(Analysis &a, const Analysis &ref, bool fromBands)
+{
+    if (!a.valid || !ref.valid)
+        return;
+    std::vector<float> f, r;
+    if (fromBands) {
+        for (int b = 0; b < kBands; ++b)
+            if (ref.bands[(size_t)b] > -100.0f && bandCentre(b) >= 30.0f && bandCentre(b) <= 16000.0f) {
+                f.push_back(bandCentre(b));
+                r.push_back(a.bands[(size_t)b] - ref.bands[(size_t)b]);
+            }
+    } else {
+        const float f0 = a.f0 > 0.0f ? a.f0 : ref.f0;
+        if (f0 <= 0.0f)
+            return;
+        const size_t n = std::min(a.partials.size(), ref.partials.size());
+        for (size_t h = 0; h < n; ++h)
+            if (ref.partials[h] > -90.0f) {
+                f.push_back(f0 * (float)(h + 1));
+                r.push_back(a.partials[h] < -119.0f ? -60.0f : std::max(-60.0f, a.partials[h] - ref.partials[h]));
+            }
+    }
+    if (f.size() < 3)
+        return;
+    int pk = 0;
+    for (size_t i = 1; i < r.size(); ++i)
+        if (r[i] > r[(size_t)pk])
+            pk = (int)i;
+    a.peakGainDb = r[(size_t)pk];
+    a.peakHz = f[(size_t)pk];
+    /* the passband: the level below the peak (a ladder with resonance is quieter there than with none) */
+    std::vector<float> below(r.begin(), r.begin() + pk);
+    float base = r[0];
+    if (!below.empty()) {
+        std::sort(below.begin(), below.end());
+        base = below[below.size() / 2];
+    }
+    /* resonant (a peak 3 dB over the passband): the cutoff is where it peaks */
+    if (pk > 0 && r[(size_t)pk] > base + 3.0f) {
+        a.cutoffHz = f[(size_t)pk];
+        return;
+    }
+    if (pk == 0 && r[0] <= -3.0f) {
+        a.cutoffHz = f[0] * std::pow(2.0f, (r[0] + 3.0f) / 24.0f);   /* (below the lowest point: a 24 dB slope assumed) */
+        return;
+    }
+    /* else: where the response, past its peak, falls 3 dB under the passband */
+    for (size_t i = (size_t)pk + 1; i < r.size(); ++i)
+        if (r[i] <= base - 3.0f) {
+            const float t = (r[i - 1] - (base - 3.0f)) / std::max(1e-3f, r[i - 1] - r[i]);
+            a.cutoffHz = f[i - 1] * std::pow(f[i] / f[i - 1], std::clamp(t, 0.0f, 1.0f));
+            return;
+        }
+    a.cutoffHz = f.back();   /* (open further than the last point) */
+}
+
+float curveValue(const Analysis &a, int test)
+{
+    switch (test) {
+    case T_FILTER:
+    case T_FNOISE:
+    case T_KEYTRACK: return a.cutoffHz;
+    case T_FENV_D: return a.decayMs;
+    case T_FENV_A: return a.riseMs;
+    case T_AMP_A: return a.riseMs;
+    case T_AMP_D: return a.decay60Ms > 0.0f ? a.decay60Ms : a.decayMs * 3.0f;
+    case T_AMP_R: return a.release60Ms > 0.0f ? a.release60Ms : a.releaseMs * 3.0f;
+    case T_LFO: return a.modHz;
+    case T_VELO: return a.peakDb;
+    case T_DRIFT:
+    case T_WAVE: return a.cents;
+    case T_DRIVE:
+    case T_SWEEP: return a.centroidHz;
+    case T_NOISE: return a.rmsDb;
+    default: return 0.0f;
+    }
+}
+
+const char *curveUnit(int test)
+{
+    switch (test) {
+    case T_FILTER:
+    case T_FNOISE:
+    case T_KEYTRACK:
+    case T_LFO:
+    case T_DRIVE:
+    case T_SWEEP: return "Hz";
+    case T_FENV_D:
+    case T_FENV_A:
+    case T_AMP_A:
+    case T_AMP_D:
+    case T_AMP_R: return "ms";
+    case T_DRIFT:
+    case T_WAVE: return "cents";
+    default: return "dB";
+    }
+}
+} // namespace cc

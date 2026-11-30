@@ -1,0 +1,108 @@
+/* SPDX-License-Identifier: MPL-2.0
+ * Copyright (C) 2026 swtdr34mz (C0PYC4T · SWTD AUDIO) */
+/* C0PYC4T's panel, 1600 x 940 units, drawn as a real rack unit (Render.h): a steel front powder coated in deep oxblood,
+ * cream print, brushed aluminium rack ears; amber displays behind smoked glass. Like a piece of test gear from a lab.
+ * The static parts (the coat, the print, grime, fingerprints, dust) are one picture, made again only when the size
+ * changes; knobs, switches, buttons, LEDs, displays and the big screen are their own components above it.
+ *
+ *  - SYNTH (left): the synth's name (masking tape), where its MIDI goes and comes from, its channel; the MAP: for
+ *    every control C0PYC4T moves, how it is sent (CC, NRPN, by hand, not at all), where it rests between tests, LEARN.
+ *  - TESTS (middle, top): which tests run (a switch each, with a line if the synth lacks what it needs), DETAIL,
+ *    HOLD, SETTLE, MAX TAIL.
+ *  - INPUT (middle, bottom): the level (aim for -12 to -6 dB), LEVEL CHECK, the noise floor, MONITOR, CLIP, MIDI.
+ *  - RUN (right): the screen (LIVE: the input and the last measurement; CURVES: what has been measured so far;
+ *    STEPS: the plan), the step and the progress, START, PAUSE, SKIP, STOP, GO (a knob turned by hand), PACK, FOLDER.
+ * A right click on any knob or switch opens the host's menu for its parameter (MIDI learn, automation). */
+#pragma once
+#include "../PluginProcessor.h"
+#include "../SectionZoom.h"
+#include "Render.h"
+#include <map>
+#include <tuple>
+
+namespace cui
+{
+/* the fonts and the switches' pictures, shared by all open windows, let go with the last */
+struct Shared {
+    Shared();
+    juce::Typeface::Ptr semi, bold, cond;
+    std::map<std::tuple<int, int, int, int>, juce::Image> toggles;
+};
+juce::Font font(float size, bool bold = true);
+juce::Font lcdFont(float size);
+
+namespace col
+{
+const juce::Colour PRINT(0xffeee2c8), PRINT_SOFT(0xffc4b59c), AMBER(0xffffb24a), AMBER_DIM(0xff3a2410), RED(0xffff4a2a), GREEN(0xff86e08a),
+    COAT(0xff3a1311), INK(0xff191612), CYAN(0xff57d0c7);
+juce::Colour series(int i);
+} // namespace col
+
+class Panel : public juce::Component, private juce::Timer
+{
+public:
+    static constexpr int W = 1600, H = 940;
+    explicit Panel(CopycatProcessor &);
+    ~Panel() override;
+    void paint(juce::Graphics &) override;
+    void poll();
+    std::vector<szoom::Section> zoomSections() const;
+    szoom::Sharp sharp;
+    std::function<void(const juce::String &)> say;   /* (a line in the bar above) */
+
+    struct Knob;
+    struct Switch;
+    struct Btn;
+    struct Led;
+    struct Lcd;
+    struct Tape;
+    struct Meter;
+    struct Screen;
+
+    void roleMenu(int role, juce::Component *target);
+    void outMenu(juce::Component *target);
+    void inMenu(juce::Component *target);
+    void channelMenu(juce::Component *target);
+    void rename();
+    void nrpnDialog(int role);
+    void wavesDialog();
+    void showPage(int page);   /* the screen: 0 LIVE, 1 CURVES, 2 STEPS */
+    /* the tooltip's subject under the mouse: a parameter or a printed label */
+    std::pair<juce::RangedAudioParameter *, juce::String> tipAt(juce::Component &c) const;
+
+private:
+    CopycatProcessor &proc;
+    juce::SharedResourcePointer<dfui::Workers> workers;
+    juce::SharedResourcePointer<Shared> shared;
+    juce::Image bg;
+    float bgScale = 0.0f, lastDensity = 0.0f;
+    bool wasMoving = false;
+    std::vector<std::unique_ptr<juce::Component>> parts;
+    std::vector<Knob *> knobs;
+    std::vector<Switch *> switches;
+    std::vector<Btn *> buttons;
+    std::vector<Led *> leds;
+    std::vector<Lcd *> lcds;
+    Tape *tape = nullptr;
+    Meter *meter = nullptr;
+    Screen *screen = nullptr;
+    std::unique_ptr<juce::AlertWindow> dialog;
+    std::unique_ptr<juce::FileChooser> chooser;
+    std::map<juce::Component *, juce::String> labels;   /* (a control's printed label, for its tooltip) */
+
+    void build();
+    juce::Image makeBackground(juce::Rectangle<float> area, float sc);
+    void timerCallback() override { poll(); }
+    Knob *knob(const juce::String &id, float cx, float cy, float d, dfui::KnobStyle st, uint32_t seed);
+    Switch *toggle(const juce::String &id, int positions, float cx, float cy, uint32_t seed);
+
+    template <typename T, typename... A> T *add(A &&...a)
+    {
+        auto p = std::make_unique<T>(std::forward<A>(a)...);
+        T *raw = p.get();
+        addAndMakeVisible(*raw);
+        parts.push_back(std::move(p));
+        return raw;
+    }
+};
+} // namespace cui

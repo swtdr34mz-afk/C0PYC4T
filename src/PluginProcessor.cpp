@@ -1,0 +1,650 @@
+/* SPDX-License-Identifier: MPL-2.0
+ * Copyright (C) 2026 swtdr34mz (C0PYC4T · SWTD AUDIO) */
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include <cmath>
+
+namespace
+{
+juce::String timeText(double s)
+{
+    if (s < 60.0)
+        return juce::String((int)std::lround(s)) + " s";
+    return juce::String((int)std::lround(s / 60.0)) + " min";
+}
+} // namespace
+
+/* ============================================================================ the parameters === */
+juce::AudioProcessorValueTreeState::ParameterLayout CopycatProcessor::layout()
+{
+    using namespace juce;
+    AudioProcessorValueTreeState::ParameterLayout l;
+    l.add(std::make_unique<AudioParameterChoice>(ParameterID{"detail", 1}, "Detail", StringArray{"QUICK", "NORMAL", "FINE"}, 1));
+    l.add(std::make_unique<AudioParameterFloat>(ParameterID{"hold", 1}, "Hold", NormalisableRange<float>(0.5f, 2.0f, 0.01f), 1.0f,
+                                                AudioParameterFloatAttributes().withStringFromValueFunction(
+                                                    [](float v, int) { return String(v, 2) + " x"; })));
+    l.add(std::make_unique<AudioParameterFloat>(ParameterID{"tail", 1}, "Max Tail", NormalisableRange<float>(2.0f, 30.0f, 0.5f), 8.0f,
+                                                AudioParameterFloatAttributes().withStringFromValueFunction(
+                                                    [](float v, int) { return String(v, 1) + " s"; })));
+    {
+        NormalisableRange<float> r(50.0f, 1000.0f, 1.0f);
+        r.setSkewForCentre(250.0f);
+        l.add(std::make_unique<AudioParameterFloat>(ParameterID{"settle", 1}, "Settle", r, 250.0f,
+                                                    AudioParameterFloatAttributes().withStringFromValueFunction(
+                                                        [](float v, int) { return String((int)std::lround(v)) + " ms"; })));
+    }
+    l.add(std::make_unique<AudioParameterBool>(ParameterID{"monitor", 1}, "Monitor", true));
+    for (int g = 0; g < cc::kGroups; ++g)
+        l.add(std::make_unique<AudioParameterBool>(ParameterID{gid(g), 1}, juce::String("Test ") + cc::groupName(g), true));
+    return l;
+}
+
+CopycatProcessor::CopycatProcessor()
+    : AudioProcessor(BusesProperties().withInput("Input", juce::AudioChannelSet::stereo(), true).withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+      params(*this, nullptr, "PARAMS", layout())
+{
+    loadDevices();
+    current = 1;   /* (the Rev2: the synth this was made for first) */
+    device = devices[(size_t)current];
+    loadedJson = juce::JSON::toString(ccp::deviceToVar(device), true);
+    label = "MY " + juce::String(device.name);
+    portIn.onMessage = [this](const juce::MidiMessage &m) { midiFromSynth(m); };
+    deviceChanged();
+    setupRemote();
+    startTimerHz(30);
+}
+
+CopycatProcessor::~CopycatProcessor()
+{
+    stopTimer();
+    runner.stop();
+    worker.removeAllJobs(false, 20000);
+    portIn.close();
+    portOut.close();
+}
+
+void CopycatProcessor::setupRemote()
+{
+    using K = swtd::remote::Kind;
+    remote.addAction("start", "START", "RUN", [this] { start(); });
+    remote.addAction("go", "GO", "RUN", [this] { go(); });
+    remote.addAction("pause", "PAUSE", "RUN", [this] { togglePause(); });
+    remote.addAction("skip", "SKIP", "RUN", [this] { skip(); });
+    remote.addAction("stop", "STOP", "RUN", [this] { stop(); });
+    remote.setLitGetter("go", [this] { return waiting(); });
+    remote.setLitGetter("start", [this] { return running(); });
+    remote.setLitGetter("pause", [this] { return runner.isPaused(); });
+    remote.addParam("detail", "DETAIL", "TESTS", K::choice);
+    remote.addParam("monitor", "MONITOR", "TESTS", K::toggle);
+    remote.setPresetHooks([this](int d) { stepDevice(d); }, [this] { return deviceName(); });
+    remote.setStatusGetter([this] {
+        const int i = runner.stepIndex.load(), n = runner.stepsTotal.load();
+        if (waiting() && i >= 0 && i < (int)runner.plan().size())
+            return juce::String(runner.plan()[(size_t)i].prompt) + ", then GO";
+        if (running() && i >= 0 && i < (int)runner.plan().size())
+            return juce::String(i + 1) + " / " + juce::String(n) + "  " + juce::String(runner.plan()[(size_t)i].name);
+        return label + " - " + deviceName() + " - ready";
+    });
+    remote.start();
+}
+
+bool CopycatProcessor::isBusesLayoutSupported(const BusesLayout &layouts) const
+{
+    const auto in = layouts.getMainInputChannelSet(), o = layouts.getMainOutputChannelSet();
+    if (o != juce::AudioChannelSet::mono() && o != juce::AudioChannelSet::stereo())
+        return false;
+    return in == o;
+}
+
+void CopycatProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
+{
+    juce::ignoreUnused(samplesPerBlock);
+    const double nsr = sampleRate > 0 ? sampleRate : 48000.0;
+    if (running()) {
+        if (std::fabs(nsr - sr) < 1.0)
+            return;
+        runner.stop();   /* (a new rate in the middle: the recordings would not fit together) */
+    }
+    sr = nsr;
+    runner.prepare(sr, 34.0f);
+    out.ensureSize(8192);
+}
+
+void CopycatProcessor::setParam(const juce::String &id, float plain)
+{
+    if (auto *p = param(id)) {
+        p->beginChangeGesture();
+        p->setValueNotifyingHost(p->convertTo0to1(plain));
+        p->endChangeGesture();
+    }
+}
+
+/* ============================================================================ the block === */
+namespace
+{
+struct Sink : cc::MidiSink {
+    juce::MidiBuffer &buf;
+    ccp::PortOut &port;
+    bool direct;
+    double t0, msPer;
+    int sent = 0;
+    Sink(juce::MidiBuffer &b, ccp::PortOut &p, bool d, double t, double m) : buf(b), port(p), direct(d), t0(t), msPer(m) {}
+    void send(int off, const cc::Msg &m) override
+    {
+        if (direct)
+            port.push(t0 + (double)off * msPer, m.d[0], m.d[1], m.d[2]);
+        else
+            buf.addEvent(juce::MidiMessage(m.d[0], m.d[1], m.d[2]), off);
+    }
+};
+} // namespace
+
+void CopycatProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &midi)
+{
+    juce::ScopedNoDenormals nd;
+    const int n = buffer.getNumSamples();
+    if (n <= 0)
+        return;
+    const int nin = getTotalNumInputChannels();
+    for (int c = nin; c < getTotalNumOutputChannels(); ++c)
+        buffer.clear(c, 0, n);
+    /* MIDI in: the synth's own knobs (LEARN), when they come through the DAW; and what passes on (not the keys while
+     * a test plays: nothing else should sound) */
+    out.clear();
+    const bool busy = running();
+    for (const auto m : midi) {
+        const auto &msg = m.getMessage();
+        if (!inDirect.load())
+            midiFromSynth(msg);
+        if (!(busy && msg.isNoteOnOrOff()))
+            out.addEvent(msg, m.samplePosition);
+    }
+    const double msPer = 1000.0 / sr;
+    Sink sink(out, portOut, outDirect.load(), juce::Time::getMillisecondCounterHiRes() + (double)n * msPer, msPer);
+    if (nin > 0) {
+        const int before = runner.midiSent.load();
+        runner.process(buffer.getArrayOfReadPointers(), juce::jmin(2, nin), n, sink);
+        midiOutCount += runner.midiSent.load() - before;
+        /* the screen's picture of the input */
+        const int every = juce::jmax(1, (int)(sr * 0.004));
+        const float *l = buffer.getReadPointer(0), *r = buffer.getReadPointer(juce::jmin(1, nin - 1));
+        for (int i = 0; i < n; ++i) {
+            const float v = 0.5f * (l[i] + r[i]);
+            scHi = juce::jmax(scHi, v), scLo = juce::jmin(scLo, v);
+            if (++scCount >= every) {
+                const int w = (scopePos.load() + 1) % kScope;
+                scopeHi[(size_t)w] = scHi;
+                scopeLo[(size_t)w] = scLo;
+                scopePos = w;
+                scHi = -1.0f, scLo = 1.0f, scCount = 0;
+            }
+        }
+    }
+    if (value("monitor") < 0.5f)
+        buffer.clear();
+    midi.swapWith(out);
+}
+
+/* ============================================================================ LEARN === */
+void CopycatProcessor::midiFromSynth(const juce::MidiMessage &m)
+{
+    if (!m.isController())
+        return;
+    midiIn++;
+    if (learnRole.load() < 0)
+        return;
+    const juce::SpinLock::ScopedLockType sl(learnLock);
+    const int ch = juce::jlimit(0, 15, m.getChannel() - 1), num = m.getControllerNumber(), v = m.getControllerValue();
+    auto note = [&](int kind, int number, int value, bool fourteen) {
+        Seen *s = nullptr;
+        for (auto &x : seen)
+            if (x.count > 0 && x.kind == kind && x.num == number)
+                s = &x;
+        if (s == nullptr)
+            for (auto &x : seen)
+                if (x.count == 0) {
+                    s = &x;
+                    *s = Seen();
+                    s->kind = kind, s->num = number;
+                    break;
+                }
+        if (s == nullptr)
+            return;
+        ++s->count;
+        if (fourteen) {
+            s->fourteen = true;
+            s->min14 = juce::jmin(s->min14, value), s->max14 = juce::jmax(s->max14, value);
+        } else
+            s->min7 = juce::jmin(s->min7, value), s->max7 = juce::jmax(s->max7, value);
+        seenLast = juce::Time::getMillisecondCounter();
+    };
+    switch (num) {
+    case 99: nrpnNum[ch] = (v << 7) | (nrpnNum[ch] & 127); break;
+    case 98: nrpnNum[ch] = (nrpnNum[ch] & ~127) | v; break;
+    case 6:
+        nrpnMsb[ch] = v;
+        note(cc::K_NRPN, nrpnNum[ch], v, false);
+        break;
+    case 38: note(cc::K_NRPN, nrpnNum[ch], (nrpnMsb[ch] << 7) | v, true); break;
+    case 0: case 32: case 96: case 97: case 100: case 101: break;   /* (bank select, data inc / dec, RPN) */
+    default:
+        if (num < 120)
+            note(cc::K_CC, num, v, false);
+        break;
+    }
+}
+
+void CopycatProcessor::learn(int role)
+{
+    if (learnRole.load() == role) {
+        /* a second click: done now (what was seen), or off */
+        seenLast = 1;
+        finishLearn();
+        if (learnRole.load() >= 0) {
+            learnRole = -1;
+            message = "LEARN off";
+        }
+        return;
+    }
+    {
+        const juce::SpinLock::ScopedLockType sl(learnLock);
+        for (auto &s : seen)
+            s = Seen();
+        seenLast = juce::Time::getMillisecondCounter();
+    }
+    learnRole = role;
+    message = juce::String("LEARN: turn ") + cc::roleName(role) + " on the synth, all the way down and up";
+}
+
+void CopycatProcessor::finishLearn()
+{
+    const int role = learnRole.load();
+    if (role < 0)
+        return;
+    Seen best;
+    juce::uint32 last;
+    {
+        const juce::SpinLock::ScopedLockType sl(learnLock);
+        for (auto &s : seen)
+            if (s.count > best.count)
+                best = s;
+        last = seenLast;
+    }
+    const auto now = juce::Time::getMillisecondCounter();
+    if (best.count == 0) {
+        if (now - last > 30000) {
+            learnRole = -1;
+            message = "LEARN: nothing came in. Does the synth send its knobs (CC or NRPN), and does its MIDI out reach C0PYC4T?";
+        }
+        return;
+    }
+    if (best.count < 3 || now - last < 1500)
+        return;
+    auto &c = device.ctl[(size_t)role];
+    c.kind = best.kind;
+    c.number = best.num;
+    c.msbOnly = false;
+    if (best.kind == cc::K_CC) {
+        c.lo = 0, c.hi = 127;
+    } else if (best.fourteen) {
+        c.lo = 0, c.hi = juce::jmax(1, best.max14);
+    } else {
+        c.msbOnly = true;
+        c.lo = 0, c.hi = juce::jmax(1, best.max7);
+    }
+    learnRole = -1;
+    deviceChanged();
+    message = juce::String("LEARN: ") + cc::roleName(role) + " = " + cc::kindName(c.kind) + " " + juce::String(c.number) + "  (" + juce::String(c.lo) +
+              " - " + juce::String(c.hi) + (c.kind == cc::K_NRPN && c.hi < 127 ? ": turned all the way?" : "") + ")";
+}
+
+/* ============================================================================ the run === */
+cc::Timing CopycatProcessor::timing() const
+{
+    cc::Timing t;
+    t.settleS = value("settle") / 1000.0f;
+    t.holdScale = value("hold");
+    t.maxTailS = value("tail");
+    return t;
+}
+
+std::vector<cc::Step> CopycatProcessor::previewPlan() const
+{
+    std::array<bool, cc::kGroups> g;
+    for (int i = 0; i < cc::kGroups; ++i)
+        g[(size_t)i] = value(gid(i)) > 0.5f;
+    return cc::makePlan(device, g, (int)value("detail"), timing());
+}
+
+void CopycatProcessor::deviceChanged()
+{
+    auto p = previewPlan();
+    planSteps = (int)p.size();
+    planSeconds = cc::estimateSeconds(p, timing());
+}
+
+juce::String CopycatProcessor::start()
+{
+    if (running())
+        return "Already running";
+    if (session != nullptr && session->pending.load() > 0)
+        return "Still writing the last recordings, a moment";
+    auto plan = previewPlan();
+    if (plan.size() <= 1)
+        return "No test can run: tell C0PYC4T at least the synth's CUTOFF (click its row, or LEARN)";
+    if (outPort.isNotEmpty() && !portOut.isOpen() && !portOut.use(outPort))
+        return "The MIDI port " + outPort + " could not be opened (in use by the DAW?)";
+    juce::String note;
+    if (!device.sysexInit.empty()) {
+        if (outPort.isNotEmpty() && portOut.sendSysex(device.sysexInit))
+            note = " (basic program sent by SysEx)";
+        else
+            note = " (the SysEx program needs a MIDI port: load a basic program yourself)";
+    }
+    const auto t = timing();
+    const auto route = outPort.isEmpty() ? juce::String("DAW MIDI out") : "port " + outPort;
+    session = std::make_shared<ccp::Session>(device, plan, t, (int)value("detail"), sr, channel.load(), label, route, JucePlugin_VersionString);
+    checkMode = false;
+    if (!runner.start(device, plan, channel.load(), t)) {
+        session.reset();
+        return "Could not start (the audio is not running?)";
+    }
+    wasRunning = true;
+    return "Running: " + juce::String((int)plan.size()) + " steps, about " + timeText(cc::estimateSeconds(plan, t)) + note;
+}
+
+void CopycatProcessor::stop()
+{
+    if (!running())
+        return;
+    runner.stop();
+    if (session != nullptr && !checkMode)
+        session->stopped = true;
+}
+
+juce::String CopycatProcessor::levelCheck()
+{
+    if (running())
+        return "Wait until the run is done";
+    /* one note: the device's settings between tests, a saw at C3 */
+    cc::Step s;
+    s.test = cc::T_WAVE;
+    s.group = cc::G_WAVES;
+    if (!device.waves.empty() && device.ctl[cc::R_WAVE].used())
+        s.sets.push_back({cc::R_WAVE, (float)device.sawIndex()});
+    s.note = 48;
+    s.holdS = 1.5f;
+    s.tailS = 0.3f;
+    s.name = "LEVEL CHECK";
+    if (outPort.isNotEmpty() && !portOut.isOpen() && !portOut.use(outPort))
+        return "The MIDI port " + outPort + " could not be opened (in use by the DAW?)";
+    checkMode = true;
+    checking = true;
+    if (!runner.start(device, {s}, channel.load(), timing())) {
+        checking = false;
+        return "Could not start (the audio is not running?)";
+    }
+    wasRunning = true;
+    return "LEVEL CHECK: one note...";
+}
+
+juce::String CopycatProcessor::takeMessage()
+{
+    auto m = message;
+    message.clear();
+    return m;
+}
+
+/* ============================================================================ message thread === */
+void CopycatProcessor::messageThreadWork()
+{
+    /* the recordings: copied out of the runner (its slot free again at once), analysed and written on the worker */
+    int k;
+    while ((k = runner.fetch()) >= 0) {
+        auto &t = runner.take(k);
+        cc::Take meta;
+        meta.step = t.step;
+        meta.noteOn = t.noteOn;
+        meta.noteOff = t.noteOff;
+        meta.truncated = t.truncated;
+        meta.length = t.length;
+        std::vector<float> l(t.l.begin(), t.l.begin() + t.length), r(t.r.begin(), t.r.begin() + t.length);
+        runner.release(k);
+        if (checkMode) {
+            meta.l = std::move(l);
+            meta.r = std::move(r);
+            const auto &st = runner.plan()[(size_t)juce::jmax(0, meta.step)];
+            auto a = cc::analyse(cc::monoOf(meta), sr, meta, st, -90.0f);
+            const int pk = (int)std::lround(a.peakDb);
+            if (a.silent)
+                checkResult = "LEVEL CHECK: nothing heard. Is the synth's audio on this track's input, and its MIDI on channel " + juce::String(channel.load()) +
+                              (outPort.isEmpty() ? " (through the DAW's MIDI out)?" : " (" + outPort + ")?");
+            else if (a.peakDb > -1.0f)
+                checkResult = "LEVEL CHECK: " + juce::String(pk) + " dB - too loud, it clips. Turn the input gain down (best: -12 to -6 dB)";
+            else if (a.peakDb < -20.0f)
+                checkResult = "LEVEL CHECK: " + juce::String(pk) + " dB - quiet. Turn the input gain up (best: -12 to -6 dB)";
+            else
+                checkResult = "LEVEL CHECK: " + juce::String(pk) + " dB, " + juce::String(a.f0, 1) + " Hz - good";
+            if (!a.silent && std::fabs(a.cents) > 60.0f)
+                checkResult << ". The note is " << juce::String((int)std::lround(a.cents)) << " cents off: is the synth transposed?";
+            message = checkResult;
+            checking = false;
+            continue;
+        }
+        auto s = session;
+        if (s == nullptr)
+            continue;
+        s->pending++;
+        worker.addJob([s, meta, l = std::move(l), r = std::move(r)]() mutable {
+            s->add(meta, std::move(l), std::move(r));
+            s->pending--;
+        });
+    }
+    if (wasRunning && !running()) {
+        wasRunning = false;
+        if (checkMode && checking.load()) {
+            checking = false;
+            message = "LEVEL CHECK stopped";
+        }
+    }
+    /* the package, when the run is over (done or stopped) and every recording is written */
+    if (auto s = session) {
+        if (!running() && !checkMode && s->pending.load() == 0 && !s->packed.load() && !s->packing.load()) {
+            if (s->finished.load() > 1) {
+                s->packing = true;
+                worker.addJob([s] { s->pack(); });
+            } else if (runner.state.load() != cc::Runner::RUNNING) {
+                s->packed = true;   /* (stopped before anything worth keeping) */
+                s->folder.deleteRecursively();
+            }
+        }
+        if (s->packed.load() && s->zipFile != lastZip && s->zipFile.existsAsFile()) {
+            lastZip = s->zipFile;
+            message = (s->stopped.load() ? "Stopped. Package of the finished steps: " : "Done! Package ready: ") + lastZip.getFileName();
+        }
+    }
+    finishLearn();
+    /* the plan's length, now and then (the tests and the timing are parameters: they change without telling) */
+    static int tick = 0;
+    if (++tick % 15 == 0)
+        deviceChanged();
+    if (tick % 90 == 0) {
+        if (outFailed())
+            portOut.use(outPort);
+        if (inFailed())
+            portIn.use(inPort);
+    }
+}
+
+/* ============================================================================ ports, rig === */
+void CopycatProcessor::setOutPort(const juce::String &p)
+{
+    outPort = p;
+    portOut.use(p);
+    outDirect = p.isNotEmpty();
+}
+
+void CopycatProcessor::setInPort(const juce::String &p)
+{
+    inPort = p;
+    portIn.use(p);
+    inDirect = p.isNotEmpty();
+}
+
+void CopycatProcessor::takeFromRig(const ccp::RigDevice &d)
+{
+    label = d.port.toUpperCase().substring(0, 28);
+    channel = d.channel;
+    if (outPort.isNotEmpty() || isStandalone())
+        setOutPort(d.port);
+}
+
+/* ============================================================================ the devices === */
+void CopycatProcessor::loadDevices()
+{
+    devices = cc::builtInDevices();
+    numBuiltIn = (int)devices.size();
+    auto files = ccp::userDeviceFolder().findChildFiles(juce::File::findFiles, false, "*.c0pyc4t");
+    files.sort();
+    for (auto &f : files) {
+        cc::Device d;
+        if (ccp::deviceFromVar(juce::JSON::parse(f.loadFileAsString()), d))
+            devices.push_back(d);
+    }
+}
+
+const juce::String CopycatProcessor::getProgramName(int i)
+{
+    return i >= 0 && i < (int)devices.size() ? juce::String(devices[(size_t)i].name) : juce::String();
+}
+
+void CopycatProcessor::setCurrentProgram(int i)
+{
+    if (i < 0 || i >= (int)devices.size() || running())
+        return;
+    current = i;
+    device = devices[(size_t)i];
+    loadedJson = juce::JSON::toString(ccp::deviceToVar(device), true);
+    deviceChanged();
+}
+
+void CopycatProcessor::stepDevice(int d)
+{
+    const int n = (int)devices.size();
+    if (n > 0)
+        setCurrentProgram(((current + d) % n + n) % n);
+}
+
+bool CopycatProcessor::edited() const { return juce::JSON::toString(ccp::deviceToVar(device), true) != loadedJson; }
+
+bool CopycatProcessor::saveDevice(const juce::String &nameIn)
+{
+    auto name = nameIn.trim().toUpperCase().substring(0, 32);
+    if (name.isEmpty())
+        return false;
+    auto folder = ccp::userDeviceFolder();
+    folder.createDirectory();
+    device.name = name.toStdString();
+    auto file = folder.getChildFile(ccp::safeName(name) + ".c0pyc4t");
+    if (!file.replaceWithText(juce::JSON::toString(ccp::deviceToVar(device), false)))
+        return false;
+    loadDevices();
+    for (int i = numBuiltIn; i < (int)devices.size(); ++i)
+        if (juce::String(devices[(size_t)i].name) == name)
+            current = i;
+    loadedJson = juce::JSON::toString(ccp::deviceToVar(device), true);
+    return true;
+}
+
+bool CopycatProcessor::importFile(const juce::File &f)
+{
+    cc::Device d;
+    if (!ccp::deviceFromVar(juce::JSON::parse(f.loadFileAsString()), d))
+        return false;
+    auto dest = ccp::userDeviceFolder();
+    dest.createDirectory();
+    if (f.getParentDirectory() != dest && !f.copyFileTo(dest.getChildFile(f.getFileName())))
+        return false;
+    loadDevices();
+    for (int i = numBuiltIn; i < (int)devices.size(); ++i)
+        if (devices[(size_t)i].name == d.name)
+            setCurrentProgram(i);
+    return true;
+}
+
+int CopycatProcessor::importFolder(const juce::File &folder)
+{
+    int n = 0;
+    auto dest = ccp::userDeviceFolder();
+    dest.createDirectory();
+    for (auto &f : folder.findChildFiles(juce::File::findFiles, true, "*.c0pyc4t")) {
+        cc::Device d;
+        if (ccp::deviceFromVar(juce::JSON::parse(f.loadFileAsString()), d) && f.copyFileTo(dest.getChildFile(f.getFileName())))
+            ++n;
+    }
+    loadDevices();
+    return n;
+}
+
+/* ============================================================================ the state === */
+void CopycatProcessor::getStateInformation(juce::MemoryBlock &destData)
+{
+    auto state = params.copyState();
+    juce::ValueTree s("SYNTH");
+    s.setProperty("label", label, nullptr);
+    s.setProperty("channel", channel.load(), nullptr);
+    s.setProperty("outPort", outPort, nullptr);
+    s.setProperty("inPort", inPort, nullptr);
+    s.setProperty("device", juce::JSON::toString(ccp::deviceToVar(device), true), nullptr);
+    s.setProperty("loaded", loadedJson, nullptr);
+    s.setProperty("program", current, nullptr);
+    s.setProperty("lastZip", lastZip.getFullPathName(), nullptr);
+    s.setProperty("uiScale", uiScaleSet ? (double)uiScale.load() : 0.0, nullptr);
+    state.removeChild(state.getChildWithName("SYNTH"), nullptr);
+    state.appendChild(s, nullptr);
+    if (auto xml = state.createXml())
+        copyXmlToBinary(*xml, destData);
+}
+
+void CopycatProcessor::setStateInformation(const void *data, int sizeInBytes)
+{
+    auto xml = getXmlFromBinary(data, sizeInBytes);
+    if (xml == nullptr || !xml->hasTagName(params.state.getType()))
+        return;
+    auto state = juce::ValueTree::fromXml(*xml);
+    auto s = state.getChildWithName("SYNTH");
+    if (s.isValid()) {
+        label = s.getProperty("label", label).toString();
+        channel = juce::jlimit(1, 16, (int)s.getProperty("channel", 1));
+        cc::Device d;
+        if (ccp::deviceFromVar(juce::JSON::parse(s.getProperty("device", "").toString()), d))
+            device = d;
+        loadedJson = s.getProperty("loaded", loadedJson).toString();
+        current = juce::jlimit(0, juce::jmax(0, (int)devices.size() - 1), (int)s.getProperty("program", current));
+        lastZip = juce::File(s.getProperty("lastZip", "").toString());
+        const double sc = s.getProperty("uiScale", 0.0);
+        if (sc > 0.1) {
+            uiScale = (float)sc;
+            uiScaleSet = true;
+        }
+        setOutPort(s.getProperty("outPort", "").toString());
+        setInPort(s.getProperty("inPort", "").toString());
+    }
+    params.replaceState(state);
+    /* (replaceState leaves a parameter alone when its saved value equals its current one after rounding: every one set
+     * to exactly what was saved) */
+    for (auto *ap : getParameters())
+        if (auto *rp = dynamic_cast<juce::RangedAudioParameter *>(ap)) {
+            auto pt = state.getChildWithProperty("id", rp->getParameterID());
+            if (!pt.isValid() || !pt.hasProperty("value"))
+                continue;
+            const float want = rp->convertTo0to1((float)(double)pt.getProperty("value"));
+            if (std::fabs(rp->getValue() - want) > 1.0e-6f)
+                rp->setValueNotifyingHost(want);
+        }
+    deviceChanged();
+}
+
+juce::AudioProcessorEditor *CopycatProcessor::createEditor() { return new CopycatEditor(*this); }
+
+juce::AudioProcessor *JUCE_CALLTYPE createPluginFilter() { return new CopycatProcessor(); }
