@@ -66,7 +66,7 @@ public:
     void rename();
     void nrpnDialog(int role);
     void wavesDialog();
-    void showPage(int page);   /* the screen: 0 LIVE, 1 CURVES, 2 STEPS */
+    void showPage(int page, int chart = -1);   /* the screen: 0 LIVE, 1 CURVES (and which chart), 2 STEPS */
     /* the tooltip's subject under the mouse: a parameter or a printed label */
     std::pair<juce::RangedAudioParameter *, juce::String> tipAt(juce::Component &c) const;
 

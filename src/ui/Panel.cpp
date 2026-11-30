@@ -1226,9 +1226,13 @@ void Panel::poll()
         say(m);
 }
 
-void Panel::showPage(int page)
+void Panel::showPage(int page, int chart)
 {
     screen->page = juce::jlimit(0, 2, page);
+    if (chart >= 0) {
+        screen->chart = juce::jlimit(0, ccp::kCharts - 1, chart);
+        screen->chartPicked = true;
+    }
     screen->repaint();
 }
 

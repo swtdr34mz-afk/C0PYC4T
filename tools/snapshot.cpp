@@ -348,22 +348,25 @@ int main(int argc, char **argv)
                 h = w * VH / VW;
             else
                 w = h * VW / VH;
-            return juce::Rectangle<float>(w, h).withCentre(r.getCentre());
+            /* (inside the window: a tall section shows its neighbours rather than black) */
+            return juce::Rectangle<float>(w, h).withCentre(r.getCentre()).constrainedWithin({0.0f, 0.0f, (float)cui::Panel::W, (float)(cui::Panel::H + cui::Bar::H)});
         };
         const int fps = 30, frames = 16 * fps;
         for (int f = 0; f < frames; ++f) {
             const float t = (float)f / (float)fps;
-            if (f == 4 * fps)
+            if (f == 2 * fps)
                 proc.start();
-            /* the synth plays faster than the film runs: 2.4 s of audio per second shown, from the start on */
-            const int per = t < 4.0f ? 6 : 15;
+            if (f == 12 * fps)
+                pn.showPage(1, ccp::C_FILTER);
+            /* the synth plays faster than the film runs: 4.8 s of audio per second shown, from the start on */
+            const int per = t < 2.0f ? 6 : 30;
             for (int b = 0; b < per; ++b)
                 rig.block();
             proc.messageThreadWork();
             juce::Thread::sleep(2);
             pn.poll();
             const int part = juce::jlimit(0, 3, (int)(t / 4.0f));
-            auto r = cropFor(part == 0 ? -1 : (part == 1 ? 0 : 3));
+            auto r = cropFor(part == 0 ? -1 : (part == 1 ? 0 : 3));   /* (the panel, the synth, the run: LIVE, then CURVES) */
             juce::Image img(juce::Image::RGB, (int)VW, (int)VH, true);
             {
                 juce::Graphics g(img);
