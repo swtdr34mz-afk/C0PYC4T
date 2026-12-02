@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 swtdr34mz (C0PYC4T · SWTD AUDIO) */
+#include "ui/Dialog.h"
 #include "PluginEditor.h"
 #include "WindowSize.h"
 
@@ -148,7 +149,7 @@ void Bar::saveDialog()
     dialog->addTextEditor("name", proc.deviceName(), "Name:");
     dialog->addButton("SAVE", 1, juce::KeyPress(juce::KeyPress::returnKey));
     dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-    dialog->enterModalState(true, juce::ModalCallbackFunction::create([this](int r) {
+    ccdlg::show(*this, *dialog, [this](int r) {
         if (r == 1 && dialog != nullptr) {
             auto name = dialog->getTextEditorContents("name");
             if (proc.saveDevice(name))
@@ -157,7 +158,7 @@ void Bar::saveDialog()
                 say("Could not save into " + ccp::userDeviceFolder().getFullPathName());
         }
         timerCallback();
-    }), false);
+    });
 }
 
 void Bar::mouseDown(const juce::MouseEvent &e)

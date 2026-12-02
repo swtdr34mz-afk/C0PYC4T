@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 swtdr34mz (C0PYC4T · SWTD AUDIO) */
+#include "Dialog.h"
 #include "Panel.h"
 #include "BinaryData.h"
 #include <cmath>
@@ -1327,7 +1328,7 @@ void Panel::nrpnDialog(int r)
     dialog->addTextEditor("hi", juce::String(c.hi), "Highest value:");
     dialog->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
     dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-    dialog->enterModalState(true, juce::ModalCallbackFunction::create([this, r](int res) {
+    ccdlg::show(*this, *dialog, [this, r](int res) {
         if (res == 1 && dialog != nullptr) {
             auto &cl = proc.device.ctl[(size_t)r];
             const int n = dialog->getTextEditorContents("num").trim().getIntValue();
@@ -1341,7 +1342,7 @@ void Panel::nrpnDialog(int r)
             } else if (say)
                 say("NRPN: a number from 0 to 16383, please");
         }
-    }), false);
+    });
 }
 
 void Panel::wavesDialog()
@@ -1359,7 +1360,7 @@ void Panel::wavesDialog()
     }
     dialog->addButton("OK", 1);
     dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-    dialog->enterModalState(true, juce::ModalCallbackFunction::create([this](int res) {
+    ccdlg::show(*this, *dialog, [this](int res) {
         if (res == 1 && dialog != nullptr) {
             std::vector<cc::Wave> w;
             for (auto &l : juce::StringArray::fromLines(dialog->getTextEditorContents("w")))
@@ -1373,7 +1374,7 @@ void Panel::wavesDialog()
             proc.device.ctl[cc::R_WAVE].base = (float)juce::jlimit(0, juce::jmax(0, (int)w.size() - 1), (int)std::lround(proc.device.ctl[cc::R_WAVE].base));
             proc.deviceChanged();
         }
-    }), false);
+    });
 }
 
 void Panel::outMenu(juce::Component *target)
@@ -1453,13 +1454,13 @@ void Panel::rename()
     dialog->addTextEditor("name", proc.label, "Name:");
     dialog->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
     dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-    dialog->enterModalState(true, juce::ModalCallbackFunction::create([this](int r) {
+    ccdlg::show(*this, *dialog, [this](int r) {
         if (r == 1 && dialog != nullptr) {
             auto s = dialog->getTextEditorContents("name").trim().substring(0, 28);
             if (s.isNotEmpty())
                 proc.label = s;
         }
-    }), false);
+    });
 }
 
 /* ============================================================================= the background === */
