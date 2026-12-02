@@ -4,7 +4,7 @@ The newest first. To release a new version: raise the number in VERSION and put 
 "## <the new number>". After the merge into main the release is made by itself (build.yml), the downloads are
 built into it, and the Discord post follows.
 
-## Unreleased
+## 1.1.0
 - LEARN ALL: every control in turn: turn it on the synth, C0PYC4T writes down its CC / NRPN and range (wide amounts as bipolar) and moves on; then SAVE.
 - MIDI to the synth's port is paced (a few messages a millisecond): a burst of a step's settings is no longer partly lost.
 - New device: SEQUENTIAL TAKE 5 (as NRPN, tried on a Take 5).
