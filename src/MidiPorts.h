@@ -107,8 +107,10 @@ private:
                 const double now = juce::Time::getMillisecondCounterHiRes();
                 const juce::ScopedLock sl(lock);
                 /* (in order: everything due goes, up to the first that is not; an NRPN's four stay together) */
+                /* paced: at most 8 messages a millisecond (two NRPNs); a burst of a step's settings (100 and more) at once
+                   is partly lost on some synths (a Take 5 kept its filter open) */
                 size_t k = 0;
-                for (; k < pending.size(); ++k) {
+                for (; k < pending.size() && k < 8; ++k) {
                     auto &m = pending[k];
                     if (m.ms > now + 0.3 && m.ms < now + 2000.0)
                         break;

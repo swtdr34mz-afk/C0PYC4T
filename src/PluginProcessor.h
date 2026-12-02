@@ -153,4 +153,5 @@ private:
     std::atomic<bool> outDirect{false}, inDirect{false};
     float scHi = -1.0f, scLo = 1.0f;
     int scCount = 0;
+    JUCE_DECLARE_WEAK_REFERENCEABLE(CopycatProcessor)
 };

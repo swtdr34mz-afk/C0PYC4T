@@ -526,6 +526,11 @@ void CopycatProcessor::setCurrentProgram(int i)
     device = devices[(size_t)i];
     loadedJson = juce::JSON::toString(ccp::deviceToVar(device), true);
     deviceChanged();
+    /* the DAW's own program field (Cubase's bar above the plugin) shows the chosen device too, not the one before */
+    juce::MessageManager::callAsync([w = juce::WeakReference<CopycatProcessor>(this)] {
+        if (auto *p = w.get())
+            p->updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withProgramChanged(true));
+    });
 }
 
 void CopycatProcessor::stepDevice(int d)
