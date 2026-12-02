@@ -428,7 +428,7 @@ std::vector<Step> makePlan(const Device &d, const std::array<bool, kGroups> &gro
             s.sets.push_back({R_FENV_AMT, 1.0f});
             s.note = 36;
             s.holdUntil = U_PLATEAU;
-            s.holdS = std::min(maxT, 8.0f * hs);
+            s.holdS = maxT;   /* (a long decay needs the time; the step ends as soon as it has settled) */
             s.tailS = 0.3f;
         };
         for (float v : vals) {
@@ -577,6 +577,10 @@ std::vector<Step> makePlan(const Device &d, const std::array<bool, kGroups> &gro
             s.group = G_DRIVE;
             withSaw(s);
             s.sets.push_back({R_DRIVE, v});
+            if (has(R_CUTOFF))
+                s.sets.push_back({R_CUTOFF, 0.5f});   /* (half open: what the drive adds is heard, not filtered away) */
+            if (has(R_RESO))
+                s.sets.push_back({R_RESO, 0.0f});
             s.note = 36;
             s.holdS = 0.9f * hs;
             s.tailS = 0.25f;
@@ -848,6 +852,7 @@ void Runner::process(const float *const *in, int nch, int n, MidiSink &out)
                 winSum = 0.0;
                 quietRun = steadyRun = 0;
                 lastWin = -200.0f;
+                winHist.clear();
                 peakSeen = -200.0f;
                 noiseAcc = 0.0;
                 noiseN = 0;
@@ -915,12 +920,21 @@ void Runner::process(const float *const *in, int nch, int n, MidiSink &out)
                 const double el = (double)phasePos / sr;
                 if (tick && s.holdUntil == U_PLATEAU && el > 0.12) {
                     /* settled: no longer rising (or falling) more than a quarter dB in 10 ms, for 150 ms */
-                    if (wdb > thresh + 6.0f && std::fabs(wdb - lastWin) < 0.25f)
-                        ++steadyRun;
-                    else
-                        steadyRun = 0;
+                    /* (averaged over 50 ms, compared with 300 ms before: a single window ripples with a low note) */
+                    winHist.push_back(wdb);
+                    const size_t nh = winHist.size();
+                    if (nh >= 35) {
+                        float now = 0.0f, then = 0.0f;
+                        for (size_t q = 0; q < 5; ++q)
+                            now += winHist[nh - 1 - q], then += winHist[nh - 31 - q];
+                        now /= 5.0f, then /= 5.0f;
+                        if (now > thresh + 6.0f && std::fabs(now - then) < 0.5f)
+                            ++steadyRun;
+                        else
+                            steadyRun = 0;
+                    }
                     lastWin = wdb;
-                    if (steadyRun >= 15)
+                    if (steadyRun >= 5)
                         done = true, trunc = false;
                 }
                 if (tick && s.holdUntil == U_SILENCE && el > 0.05) {
@@ -1213,7 +1227,9 @@ Analysis analyse(const std::vector<float> &x, double sr, const Take &t, const St
     /* filter envelopes: the level falls (or rises) to where it settles: when 90 % of the way (in dB) is gone */
     if (s.test == T_FENV_D || s.test == T_FENV_A) {
         const float endLv = env[(size_t)std::max(kmax, holdEnd - 5)];
-        if (s.test == T_FENV_D) {
+        if (s.test == T_FENV_D && t.truncated)
+            a.decayMs = 0.0f;   /* (still falling when the time was up: no end level to measure against) */
+        else if (s.test == T_FENV_D) {
             for (int k = kmax; k < holdEnd; ++k)
                 if (env[(size_t)k] <= emax - 0.9f * (emax - endLv)) {
                     a.decayMs = (float)(k - kmax);
@@ -1284,6 +1300,7 @@ Analysis analyse(const std::vector<float> &x, double sr, const Take &t, const St
                 if (fh > 18000.0f || bin >= (float)m.size() - 2)
                     break;
                 a.partials.push_back(ampDb(magAt(m, bin)));
+                a.gaps.push_back(ampDb(magAt(m, bin + 0.5f * a.f0 / binHz) + 1e-9f));
                 if (h <= kHarm)
                     a.harm[(size_t)h - 1] = a.partials.back();
             }
@@ -1328,8 +1345,63 @@ Analysis analyse(const std::vector<float> &x, double sr, const Take &t, const St
             return (float)(cross - 1) * 0.5f / ((float)(last - first) * stepMs / 1000.0f);
         };
         a.modCents = 0.5f * (percentile(c, 0.95f) - percentile(c, 0.05f));
+        /* a fast vibrato: the 40 ms pitch windows above average it away. The pitch period by period instead
+           (the note smoothed to near a sine, its rising zero crossings), and the track's strongest swing */
+        std::vector<float> zt, zc;   /* (time s, cents) */
+        {
+            const double wc = std::exp(-2.0 * 3.14159265358979 * 1.5 * a.f0 / sr);
+            double y1 = 0.0, y2 = 0.0, y3 = 0.0, prev = 0.0, lastX = -1.0;
+            const int from = sOn + (int)(sr * 0.05);
+            for (int i = from; i < t.noteOff; ++i) {
+                y1 = (1.0 - wc) * x[(size_t)i] + wc * y1;
+                y2 = (1.0 - wc) * y1 + wc * y2;
+                y3 = (1.0 - wc) * y2 + wc * y3;
+                if (i > from + (int)(sr * 0.02) && prev < 0.0 && y3 >= 0.0) {
+                    const double xc = (double)(i - 1) + (-prev) / std::max(1e-12, y3 - prev);
+                    if (lastX >= 0.0) {
+                        const double per = (xc - lastX) / sr;
+                        const float fz = (float)(1.0 / per);
+                        if (fz > a.f0 * 0.7f && fz < a.f0 * 1.4f) {
+                            zt.push_back((float)(0.5 * (xc + lastX) / sr));
+                            zc.push_back(1200.0f * std::log2(fz / a.f0));
+                        }
+                    }
+                    lastX = xc;
+                }
+                prev = y3;
+            }
+        }
+        if (zc.size() > 32) {
+            const float zDepth = 0.5f * (percentile(zc, 0.95f) - percentile(zc, 0.05f));
+            if (zDepth >= 4.0f && zDepth > a.modCents * 1.5f)
+                a.modCents = zDepth;
+            float mean = 0.0f;
+            for (float q : zc)
+                mean += q;
+            mean /= (float)zc.size();
+            const float span = zt.back() - zt.front();
+            const float fMax = std::min(150.0f, 0.4f * (float)zc.size() / std::max(0.01f, span));
+            float bestHz = 0.0f, bestP = 0.0f, sumP = 0.0f;
+            int nP = 0;
+            for (float fq = std::max(0.05f, 1.5f / span); fq <= fMax; fq *= 1.01f) {
+                double re = 0.0, im = 0.0;
+                for (size_t q = 0; q < zc.size(); ++q) {
+                    const double ph = 2.0 * 3.14159265358979 * fq * zt[q];
+                    re += (zc[q] - mean) * std::cos(ph), im += (zc[q] - mean) * std::sin(ph);
+                }
+                const float pw = (float)(re * re + im * im);
+                sumP += pw, ++nP;
+                if (pw > bestP)
+                    bestP = pw, bestHz = fq;
+            }
+            /* (a clear peak, well over the average: else it is noise) */
+            if (a.modCents >= 4.0f && nP > 0 && bestP > 8.0f * sumP / (float)nP)
+                a.zcModHz = bestHz;
+        }
         a.modDb = 0.5f * (percentile(lv, 0.95f) - percentile(lv, 0.05f));
-        if (a.modCents >= 4.0f)
+        if (a.zcModHz > 0.0f)
+            a.modHz = a.zcModHz;
+        else if (a.modCents >= 4.0f)
             a.modHz = rateOf(c, std::max(2.0f, a.modCents * 0.3f), 10.0f);
         else if (a.modDb >= 0.75f)
             a.modHz = rateOf(lv, std::max(0.3f, a.modDb * 0.3f), 1.0f);
@@ -1353,11 +1425,15 @@ void filterResponse(Analysis &a, const Analysis &ref, bool fromBands)
         if (f0 <= 0.0f)
             return;
         const size_t n = std::min(a.partials.size(), ref.partials.size());
-        for (size_t h = 0; h < n; ++h)
-            if (ref.partials[h] > -90.0f) {
-                f.push_back(f0 * (float)(h + 1));
-                r.push_back(a.partials[h] < -119.0f ? -60.0f : std::max(-60.0f, a.partials[h] - ref.partials[h]));
-            }
+        for (size_t h = 0; h < n; ++h) {
+            /* (a harmonic is only measured where it stands 10 dB over the noise beside it, in the reference too) */
+            const bool refOk = ref.partials[h] > -90.0f && (h >= ref.gaps.size() || ref.partials[h] > ref.gaps[h] + 10.0f);
+            if (!refOk)
+                continue;
+            const bool heard = a.partials[h] > -119.0f && (h >= a.gaps.size() || a.partials[h] > a.gaps[h] + 10.0f);
+            f.push_back(f0 * (float)(h + 1));
+            r.push_back(heard ? std::max(-60.0f, a.partials[h] - ref.partials[h]) : -60.0f);
+        }
     }
     if (f.size() < 3)
         return;
@@ -1377,10 +1453,12 @@ void filterResponse(Analysis &a, const Analysis &ref, bool fromBands)
     /* resonant (a peak 3 dB over the passband): the cutoff is where it peaks */
     if (pk > 0 && r[(size_t)pk] > base + 3.0f) {
         a.cutoffHz = f[(size_t)pk];
+        a.cutoffBeyond = pk == (int)r.size() - 1;   /* (a peak at the last point: rising past it) */
         return;
     }
     if (pk == 0 && r[0] <= -3.0f) {
         a.cutoffHz = f[0] * std::pow(2.0f, (r[0] + 3.0f) / 24.0f);   /* (below the lowest point: a 24 dB slope assumed) */
+        a.cutoffBeyond = r[0] <= -59.0f;                              /* (nothing got through: only "below") */
         return;
     }
     /* else: where the response, past its peak, falls 3 dB under the passband */
@@ -1391,6 +1469,7 @@ void filterResponse(Analysis &a, const Analysis &ref, bool fromBands)
             return;
         }
     a.cutoffHz = f.back();   /* (open further than the last point) */
+    a.cutoffBeyond = true;
 }
 
 float curveValue(const Analysis &a, int test)
@@ -1398,7 +1477,7 @@ float curveValue(const Analysis &a, int test)
     switch (test) {
     case T_FILTER:
     case T_FNOISE:
-    case T_KEYTRACK: return a.cutoffHz;
+    case T_KEYTRACK: return a.cutoffBeyond ? 0.0f : a.cutoffHz;   /* (out of range: not a point on the curve) */
     case T_FENV_D: return a.decayMs;
     case T_FENV_A: return a.riseMs;
     case T_AMP_A: return a.riseMs;
