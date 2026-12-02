@@ -34,7 +34,7 @@ struct Model {
     }
     static double attackMs(double x) { return 2.0 + 3000.0 * x * x * x; }
     static double decayMs(double x) { return 5.0 + 4000.0 * x * x * x; }   /* (to -60 dB, exponential) */
-    static double lfoHz(double x) { return 0.1 * std::pow(2.0, x * 8.0); }
+    static double lfoHz(double x) { return 0.1 * std::pow(2.0, x * 9.5); }
     double cutoffHz(double knob) const { return 20.0 * std::pow(2.0, knob * 10.0); }
 
     void midi(const Msg &m)

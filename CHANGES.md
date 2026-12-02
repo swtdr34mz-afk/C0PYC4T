@@ -4,6 +4,12 @@ The newest first. To release a new version: raise the number in VERSION and put 
 "## <the new number>". After the merge into main the release is made by itself (build.yml), the downloads are
 built into it, and the Discord post follows.
 
+## 1.1.1
+- Filter: a harmonic only counts where it stands clear of the noise beside it. A filter closed almost all the way no longer reads as ~10 kHz; a cutoff beyond what the reference shows is marked "out of range" and left off the curves.
+- LFO: fast rates (up to ~150 Hz) are measured period by period; before, anything over ~30 Hz read as 0 Hz.
+- Envelopes: "settled" is judged on the level averaged over 50 ms, so low notes no longer end every step as "not settled". The filter decay test waits as long as MAX TAIL allows; a decay still falling then is not plotted.
+- Drive: measured with the filter half open, so its added brightness shows.
+
 ## 1.1.0
 - LEARN ALL: every control in turn: turn it on the synth, C0PYC4T writes down its CC / NRPN and range (wide amounts as bipolar) and moves on; then SAVE.
 - MIDI to the synth's port is paced (a few messages a millisecond): a burst of a step's settings is no longer partly lost.

@@ -199,6 +199,7 @@ private:
     int64_t phasePos = 0, phaseLen = 0;
     int recPos = 0, quietRun = 0, steadyRun = 0;
     float lastWin = -200.0f, peakSeen = -200.0f;
+    std::vector<float> winHist;   /* (the window levels of the held note, for "settled") */
     int sweepLast = -1;
     /* a 20 ms window of the input's power, for "the sound has died away / settled" */
     std::vector<float> win;
@@ -221,6 +222,8 @@ struct Analysis {
     float centroidHz = 0.0f;
     std::array<float, kHarm> harm{};             /* the harmonics' levels (dB), -120 where none */
     std::vector<float> partials;                 /* (every harmonic up to 18 kHz, dB: for the filter's response) */
+    std::vector<float> gaps;                     /* (the level halfway between harmonic h and h+1: the noise under them) */
+    bool cutoffBeyond = false;                   /* (the cutoff is outside what the reference can show: not plotted) */
     std::array<float, kBands> bands{};           /* third-octave band levels (dB) */
     float attackMs = 0.0f;                       /* 10 % to 90 % of the peak */
     float riseMs = 0.0f;                         /* sound start to 90 % */
@@ -229,7 +232,8 @@ struct Analysis {
     float releaseMs = 0.0f;                      /* the note off to 20 dB below */
     float release60Ms = 0.0f;
     float sustainDb = 0.0f;                      /* the level at the note off, against the peak */
-    float modHz = 0.0f, modCents = 0.0f, modDb = 0.0f;   /* a vibrato / tremolo: its rate and depth */
+    float modHz = 0.0f, modCents = 0.0f, modDb = 0.0f;
+    float zcModHz = 0.0f;                        /* (the rate from the period-by-period pitch: fast LFOs) */   /* a vibrato / tremolo: its rate and depth */
     float cutoffHz = 0.0f, peakGainDb = 0.0f, peakHz = 0.0f;   /* (filter tests, against their reference) */
 };
 

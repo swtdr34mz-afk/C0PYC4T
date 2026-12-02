@@ -175,15 +175,15 @@ ChartData Session::chart(int which) const
         };
         switch (which) {
         case C_FILTER:
-            if (s.test == cc::T_FILTER && a.cutoffHz > 0.0f && !a.silent)
+            if (s.test == cc::T_FILTER && a.cutoffHz > 0.0f && !a.silent && !a.cutoffBeyond)
                 put("RESO " + pct(s.y), s.x, a.cutoffHz);
             break;
         case C_NOISE_FILTER:
-            if (s.test == cc::T_FNOISE && a.cutoffHz > 0.0f && !a.silent)
+            if (s.test == cc::T_FNOISE && a.cutoffHz > 0.0f && !a.silent && !a.cutoffBeyond)
                 put("RESO " + pct(s.y), s.x, a.cutoffHz);
             break;
         case C_KEYTRACK:
-            if (s.test == cc::T_KEYTRACK && a.cutoffHz > 0.0f && !a.silent)
+            if (s.test == cc::T_KEYTRACK && a.cutoffHz > 0.0f && !a.silent && !a.cutoffBeyond)
                 put("KEY TRACK " + pct(s.x), s.y, a.cutoffHz);
             break;
         case C_FENV:
@@ -373,6 +373,7 @@ juce::var Session::toJson() const
             }
             if (a.cutoffHz > 0.0f) {
                 an->setProperty("cutoffHz", num(a.cutoffHz, 1).getDoubleValue());
+                an->setProperty("cutoffOutOfRange", a.cutoffBeyond);
                 an->setProperty("resonancePeakDb", num(a.peakGainDb, 2).getDoubleValue());
                 an->setProperty("resonancePeakHz", num(a.peakHz, 1).getDoubleValue());
             }
@@ -467,6 +468,8 @@ juce::String Session::reportHtml() const
             continue;
         const auto &a = r.a;
         juce::String v = a.silent ? juce::String("silent") : num(cc::curveValue(a, s.test), 1) + " " + cc::curveUnit(s.test);
+        if (a.cutoffBeyond)
+            v = (a.cutoffHz > 1000.0f ? "over " : "under ") + num(a.cutoffHz, 0) + " Hz (out of range)";
         if (a.truncated)
             v << " (not settled)";
         h << "<tr><td>" << (int)i << "</td><td>" << juce::String(s.name) << "</td><td>" << num(a.peakDb, 1) << " dB</td><td>"
