@@ -163,7 +163,7 @@ std::vector<Device> builtInDevices()
         d.ctl[R_AMP_D] = ccCtl(54, 0.5f);
         d.ctl[R_AMP_S] = ccCtl(55, 1.0f);
         d.ctl[R_AMP_R] = ccCtl(56, 0.1f);
-        d.ctl[R_LFO_RATE] = ccCtl(75, 0.5f);
+        d.ctl[R_LFO_RATE] = ccCtl(75, 0.0f); // at rest the slowest: a rest of the bipolar amount barely moves
         d.ctl[R_LFO_AMT] = ccCtl(76, 0.0f);
         d.ctl[R_LFO_AMT].lo = 64; // bipolar on the synth: 64 = none, 0 = full negative (heard as a strong vibrato)
         d.ctl[R_DRIVE] = ccCtl(35, 0.0f);
