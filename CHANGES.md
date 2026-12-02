@@ -5,7 +5,7 @@ The newest first. To release a new version: raise the number in VERSION and put 
 built into it, and the Discord post follows.
 
 ## Unreleased
-- New device: SEQUENTIAL TAKE 5 (its CCs, tried on a Take 5).
+- New device: SEQUENTIAL TAKE 5 (its CCs, tried on a Take 5; noise is left to the program).
 - Dialogs (synth name, NRPN, waves, save device) open inside the plugin window and block the panel until OK or Cancel; before, they could slip behind the DAW's window and turn up again later.
 - The DAW's program field (e.g. Cubase's bar above the plugin) shows the chosen device; before, it could still name the previous one.
 

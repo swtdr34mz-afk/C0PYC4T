@@ -144,13 +144,12 @@ std::vector<Device> builtInDevices()
         v.push_back(d);
     }
     {
-        /* the Sequential Take 5: its CCs (Take 5 MIDI Implementation 1.2); env 1 = filter, env 2 = amp. The LFO amounts are
-         * bipolar on the synth (64 = none, tried on a Take 5): rest at 64, the test turns them up from there */
+        /* the Sequential Take 5: its CCs (Take 5 MIDI Implementation 1.2); env 1 = filter, env 2 = amp. Tried on a Take 5:
+         * CC 43 (noise) = 0 turns the noise UP there, so noise is not sent (the INIT program has it at 0) */
         Device d;
         d.name = "SEQUENTIAL TAKE 5";
-        d.notes = "On the Take 5: Settings > MIDI Param Rcv: CC, and its MIDI channel. Start from the INIT program. LFO 1's destination: "
+        d.notes = "On the Take 5: Settings > MIDI Param Rcv: CC, and its MIDI channel. Start from the INIT program (noise at 0). LFO 1's destination: "
                   "osc fine (hold LFO 1 dest, move an osc's fine knob). The waves by hand (osc 1 shape).";
-        d.ctl[R_NOISE] = ccCtl(43, 0.0f);
         d.ctl[R_CUTOFF] = ccCtl(33, 1.0f);
         d.ctl[R_RESO] = ccCtl(34, 0.0f);
         d.ctl[R_KEYTRACK] = ccCtl(36, 0.0f);
@@ -166,13 +165,12 @@ std::vector<Device> builtInDevices()
         d.ctl[R_AMP_R] = ccCtl(56, 0.1f);
         d.ctl[R_LFO_RATE] = ccCtl(75, 0.5f);
         d.ctl[R_LFO_AMT] = ccCtl(76, 0.0f);
-        d.ctl[R_LFO_AMT].lo = 64;
         d.ctl[R_DRIVE] = ccCtl(35, 0.0f);
         d.fixed = {{K_CC, 40, 127, "OSC 1 LEVEL: FULL"}, {K_CC, 41, 0, "OSC 2: OFF"},       {K_CC, 42, 0, "SUB: OFF"},
                    {K_CC, 31, 0, "UNISON: OFF"},         {K_CC, 68, 0, "GLIDE: OFF"},       {K_CC, 16, 0, "FX: OFF"},
                    {K_CC, 23, 0, "REVERB: OFF"},         {K_CC, 59, 0, "ARP: OFF"},         {K_CC, 37, 0, "VINTAGE: 0"},
                    {K_CC, 57, 127, "ENV 2 (AMP) AMOUNT: FULL"}, {K_CC, 51, 0, "ENV 1 VELOCITY: OFF"}, {K_CC, 58, 0, "ENV 2 VELOCITY: OFF"},
-                   {K_CC, 81, 64, "LFO 2 AMOUNT: NONE"}};
+                   {K_CC, 81, 0, "LFO 2 AMOUNT: 0"}};
         v.push_back(d);
     }
     return v;
