@@ -234,8 +234,49 @@ void CopycatProcessor::midiFromSynth(const juce::MidiMessage &m)
     }
 }
 
+void CopycatProcessor::learnAll()
+{
+    if (running())
+        return;
+    if (learnAllOn.load()) {
+        learnAllOn = false;
+        learnRole = -1;
+        message = "LEARN ALL off";
+        return;
+    }
+    learnAllOn = true;
+    nextLearnAll(0);
+}
+
+void CopycatProcessor::learnSkip()
+{
+    const int r = learnRole.load();
+    if (!learnAllOn.load() || r < 0)
+        return;
+    device.ctl[(size_t)r].kind = cc::K_NONE;
+    deviceChanged();
+    nextLearnAll(r + 1);
+}
+
+void CopycatProcessor::nextLearnAll(int role)
+{
+    learnRole = -1;
+    if (role >= cc::kRoles) {
+        learnAllOn = false;
+        message = "LEARN ALL done: SAVE keeps it as a device (send the file to swtdr34mz on Discord)";
+        return;
+    }
+    learn(role);
+    message = "LEARN ALL " + juce::String(role + 1) + "/" + juce::String(cc::kRoles) + ": turn " + cc::roleName(role) +
+              " all the way down and up (not on this synth: click its LEARN)";
+}
+
 void CopycatProcessor::learn(int role)
 {
+    if (learnAllOn.load() && learnRole.load() == role) {
+        learnSkip();
+        return;
+    }
     if (learnRole.load() == role) {
         /* a second click: done now (what was seen), or off */
         seenLast = 1;
@@ -272,7 +313,7 @@ void CopycatProcessor::finishLearn()
     }
     const auto now = juce::Time::getMillisecondCounter();
     if (best.count == 0) {
-        if (now - last > 30000) {
+        if (now - last > 30000 && !learnAllOn.load()) {
             learnRole = -1;
             message = "LEARN: nothing came in. Does the synth send its knobs (CC or NRPN), and does its MIDI out reach C0PYC4T?";
         }
@@ -292,8 +333,19 @@ void CopycatProcessor::finishLearn()
         c.msbOnly = true;
         c.lo = 0, c.hi = juce::jmax(1, best.max7);
     }
+    /* an amount with a wide range (0..254 / 255, as Sequential's): bipolar, its middle is none */
+    if ((role == cc::R_FENV_AMT || role == cc::R_LFO_AMT) && c.hi >= 250) {
+        if (role == cc::R_FENV_AMT)
+            c.lo = 0, c.base = 0.5f, c.bipolar = true;
+        else
+            c.lo = c.hi / 2, c.base = 0.0f, c.bipolar = true;
+    }
     learnRole = -1;
     deviceChanged();
+    if (learnAllOn.load()) {
+        nextLearnAll(role + 1);
+        return;
+    }
     message = juce::String("LEARN: ") + cc::roleName(role) + " = " + cc::kindName(c.kind) + " " + juce::String(c.number) + "  (" + juce::String(c.lo) +
               " - " + juce::String(c.hi) + (c.kind == cc::K_NRPN && c.hi < 127 ? ": turned all the way?" : "") + ")";
 }

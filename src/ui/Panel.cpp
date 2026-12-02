@@ -998,6 +998,16 @@ void Panel::build()
     labels[saveB] = "LOAD";
     buttons.push_back(saveB);
 
+    auto *la = add<Btn>(570.0f, 171.0f, 62.0f, 20.0f, next());
+    la->legend = "LEARN ALL";
+    la->lit = [this] { return proc.learnAllOn.load() ? ((juce::Time::getMillisecondCounter() / 220) % 2 ? 1.0f : 0.35f) : 0.0f; };
+    la->onDown = [this] {
+        proc.learnAll();
+        if (say)
+            say(proc.takeMessage());
+    };
+    labels[la] = "LEARN ALL";
+    buttons.push_back(la);
     /* the map: a row per control */
     for (int r = 0; r < cc::kRoles; ++r) {
         const float y = rowY(r);
@@ -1509,7 +1519,6 @@ juce::Image Panel::makeBackground(juce::Rectangle<float> area, float sc)
         text(g, "WHAT C0PYC4T MOVES", 112.0f, 170.0f, 10.0f, PS, true, 140.0f, juce::Justification::centredLeft);
         text(g, "SENT AS  (CLICK)", 240.0f, 170.0f, 10.0f, PS, true, 140.0f, juce::Justification::centredLeft);
         text(g, "REST", 494.0f, 170.0f, 10.0f, PS, true, 60.0f);
-        text(g, "LEARN", 570.0f, 170.0f, 10.0f, PS, true, 60.0f);
         for (int r = 0; r < cc::kRoles; ++r) {
             text(g, cc::roleName(r), 68.0f, rowY(r), 11.5f, P, true, 164.0f, juce::Justification::centredLeft);
             if (r > 0) {

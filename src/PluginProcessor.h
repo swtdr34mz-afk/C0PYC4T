@@ -102,6 +102,11 @@ public:
     /* ---- LEARN: the next control moved on the synth becomes this role's */
     std::atomic<int> learnRole{-1};
     void learn(int role);
+    /* LEARN ALL: every control in turn (turn it on the synth; it moves on by itself, SKIP / a second click: not on this synth) */
+    std::atomic<bool> learnAllOn{false};
+    void learnAll();
+    void learnSkip();
+    void nextLearnAll(int role);
     std::atomic<int> midiIn{0};
 
     /* ---- for the panel: the input's shape over the last two seconds (min / max every 4 ms) */

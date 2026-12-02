@@ -5,6 +5,7 @@ The newest first. To release a new version: raise the number in VERSION and put 
 built into it, and the Discord post follows.
 
 ## Unreleased
+- LEARN ALL: every control in turn: turn it on the synth, C0PYC4T writes down its CC / NRPN and range (wide amounts as bipolar) and moves on; then SAVE.
 - MIDI to the synth's port is paced (a few messages a millisecond): a burst of a step's settings is no longer partly lost.
 - New device: SEQUENTIAL TAKE 5 (as NRPN, tried on a Take 5).
 - Dialogs (synth name, NRPN, waves, save device) open inside the plugin window and block the panel until OK or Cancel; before, they could slip behind the DAW's window and turn up again later.
