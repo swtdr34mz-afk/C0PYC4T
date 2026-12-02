@@ -6,6 +6,7 @@ built into it, and the Discord post follows.
 
 ## Unreleased
 - Dialogs (synth name, NRPN, waves, save device) open inside the plugin window and block the panel until OK or Cancel; before, they could slip behind the DAW's window and turn up again later.
+- The DAW's program field (e.g. Cubase's bar above the plugin) shows the chosen device; before, it could still name the previous one.
 
 ## 1.0.0
 The first C0PYC4T: it plays your hardware synth through a test plan by MIDI, records every step and measures it - then packs one ZIP to send, so the synth's plugin can sound like the real thing.
