@@ -4,6 +4,9 @@ The newest first. To release a new version: raise the number in VERSION and put 
 "## <the new number>". After the merge into main the release is made by itself (build.yml), the downloads are
 built into it, and the Discord post follows.
 
+## 1.1.2
+- Velocity: the test now shuts the filter halfway and holds its envelope up, so a synth whose velocity moves the filter (e.g. the Take 5) shows it; the report lists each step's brightness next to its level.
+
 ## 1.1.1
 - Filter: a harmonic only counts where it stands clear of the noise beside it. A filter closed almost all the way no longer reads as ~10 kHz; a cutoff beyond what the reference shows is marked "out of range" and left off the curves.
 - LFO: fast rates (up to ~150 Hz) are measured period by period; before, anything over ~30 Hz read as 0 Hz.

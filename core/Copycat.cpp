@@ -546,6 +546,20 @@ std::vector<Step> makePlan(const Device &d, const std::array<bool, kGroups> &gro
             s.test = T_VELO;
             s.group = G_VELO;
             withSaw(s);
+            /* the filter half shut and its envelope held up: a synth whose velocity moves the filter amount
+               (Sequential) shows it as brightness, not only as level */
+            if (has(R_CUTOFF))
+                s.sets.push_back({R_CUTOFF, 0.3f});
+            if (has(R_RESO))
+                s.sets.push_back({R_RESO, 0.0f});
+            if (has(R_FENV_AMT))
+                s.sets.push_back({R_FENV_AMT, 1.0f});
+            if (has(R_FENV_A))
+                s.sets.push_back({R_FENV_A, 0.0f});
+            if (has(R_FENV_S))
+                s.sets.push_back({R_FENV_S, 1.0f});
+            else if (has(R_FENV_D))
+                s.sets.push_back({R_FENV_D, 1.0f});
             s.note = 60;
             s.velocity = v;
             s.holdS = 0.8f * hs;

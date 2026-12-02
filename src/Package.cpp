@@ -468,6 +468,8 @@ juce::String Session::reportHtml() const
             continue;
         const auto &a = r.a;
         juce::String v = a.silent ? juce::String("silent") : num(cc::curveValue(a, s.test), 1) + " " + cc::curveUnit(s.test);
+        if (s.test == cc::T_VELO && !a.silent)
+            v << "  brightness " << num(a.centroidHz, 0) << " Hz";
         if (a.cutoffBeyond)
             v = (a.cutoffHz > 1000.0f ? "over " : "under ") + num(a.cutoffHz, 0) + " Hz (out of range)";
         if (a.truncated)
