@@ -144,34 +144,34 @@ std::vector<Device> builtInDevices()
         v.push_back(d);
     }
     {
-        /* the Sequential Take 5: its CCs (Take 5 MIDI Implementation 1.2); env 1 = filter, env 2 = amp. Tried on a Take 5:
-         * CC 43 (noise) = 0 turns the noise UP there, so noise is not sent (the INIT program has it at 0). The LFO amounts are bipolar: 64 = none */
+        /* the Sequential Take 5 as NRPN (Take 5 MIDI Implementation 1.2, the dump layout from F1VE); env 1 = filter,
+         * env 2 = amp. Tried on a Take 5: its CCs are too coarse (the bipolar amounts have no exact centre, CC 43 turned
+         * the noise up, the cutoff did not follow), so NRPN. Env 1 and LFO amounts: 0..254/255, 127 = none */
         Device d;
         d.name = "SEQUENTIAL TAKE 5";
-        d.notes = "On the Take 5: Settings > MIDI Param Rcv: CC, and its MIDI channel. Start from the INIT program (noise at 0). LFO 1's destination: "
-                  "osc fine (hold LFO 1 dest, move an osc's fine knob). The waves by hand (osc 1 shape).";
-        d.ctl[R_CUTOFF] = ccCtl(33, 1.0f);
-        d.ctl[R_RESO] = ccCtl(34, 0.0f);
-        d.ctl[R_KEYTRACK] = ccCtl(36, 0.0f);
-        d.ctl[R_FENV_AMT] = ccCtl(50, 0.5f);
-        d.ctl[R_FENV_AMT].bipolar = true;
-        d.ctl[R_FENV_A] = ccCtl(46, 0.0f);
-        d.ctl[R_FENV_D] = ccCtl(47, 0.5f);
-        d.ctl[R_FENV_S] = ccCtl(48, 1.0f);
-        d.ctl[R_FENV_R] = ccCtl(49, 0.1f);
-        d.ctl[R_AMP_A] = ccCtl(53, 0.0f);
-        d.ctl[R_AMP_D] = ccCtl(54, 0.5f);
-        d.ctl[R_AMP_S] = ccCtl(55, 1.0f);
-        d.ctl[R_AMP_R] = ccCtl(56, 0.1f);
-        d.ctl[R_LFO_RATE] = ccCtl(75, 0.0f); // at rest the slowest: a rest of the bipolar amount barely moves
-        d.ctl[R_LFO_AMT] = ccCtl(76, 0.0f);
-        d.ctl[R_LFO_AMT].lo = 64; // bipolar on the synth: 64 = none, 0 = full negative (heard as a strong vibrato)
-        d.ctl[R_DRIVE] = ccCtl(35, 0.0f);
-        d.fixed = {{K_CC, 40, 127, "OSC 1 LEVEL: FULL"}, {K_CC, 41, 0, "OSC 2: OFF"},       {K_CC, 42, 0, "SUB: OFF"},
-                   {K_CC, 31, 0, "UNISON: OFF"},         {K_CC, 68, 0, "GLIDE: OFF"},       {K_CC, 16, 0, "FX: OFF"},
-                   {K_CC, 23, 0, "REVERB: OFF"},         {K_CC, 59, 0, "ARP: OFF"},         {K_CC, 37, 0, "VINTAGE: 0"},
-                   {K_CC, 57, 127, "ENV 2 (AMP) AMOUNT: FULL"}, {K_CC, 51, 0, "ENV 1 VELOCITY: OFF"}, {K_CC, 58, 0, "ENV 2 VELOCITY: OFF"},
-                   {K_CC, 81, 64, "LFO 2 AMOUNT: NONE"}};
+        d.notes = "On the Take 5: Settings > MIDI Param Rcv: NRPN, and its MIDI channel. Start from the INIT program (noise at 0). "
+                  "LFO 1's destination: osc fine (hold LFO 1 dest, move an osc's fine knob). The waves by hand (osc 1 shape).";
+        d.ctl[R_CUTOFF] = nrpn(29, 1023, 1.0f);
+        d.ctl[R_RESO] = nrpn(31, 127, 0.0f);
+        d.ctl[R_KEYTRACK] = nrpn(33, 127, 0.0f);
+        d.ctl[R_DRIVE] = nrpn(32, 127, 0.0f);
+        d.ctl[R_FENV_AMT] = nrpn(46, 254, 0.5f, true);
+        d.ctl[R_FENV_A] = nrpn(42, 127, 0.0f);
+        d.ctl[R_FENV_D] = nrpn(43, 127, 0.5f);
+        d.ctl[R_FENV_S] = nrpn(44, 127, 1.0f);
+        d.ctl[R_FENV_R] = nrpn(45, 127, 0.1f);
+        d.ctl[R_AMP_A] = nrpn(49, 127, 0.0f);
+        d.ctl[R_AMP_D] = nrpn(50, 127, 0.5f);
+        d.ctl[R_AMP_S] = nrpn(51, 127, 1.0f);
+        d.ctl[R_AMP_R] = nrpn(52, 127, 0.1f);
+        d.ctl[R_LFO_RATE] = nrpn(61, 127, 0.0f);
+        d.ctl[R_LFO_AMT] = nrpn(62, 255, 0.0f);
+        d.ctl[R_LFO_AMT].lo = 127; // 127 = none, the test turns it up from there
+        d.fixed = {{K_NRPN, 36, 127, "OSC 1 LEVEL: FULL"}, {K_NRPN, 37, 0, "OSC 2: OFF"},          {K_NRPN, 38, 0, "SUB: OFF"},
+                   {K_NRPN, 4, 0, "GLIDE: OFF"},          {K_NRPN, 56, 0, "UNISON: OFF"},        {K_NRPN, 163, 0, "ARP: OFF"},
+                   {K_NRPN, 16, 0, "FX: OFF"},            {K_NRPN, 23, 0, "REVERB: OFF"},        {K_NRPN, 34, 0, "VINTAGE: 0"},
+                   {K_NRPN, 47, 0, "ENV 1 VELOCITY: OFF"}, {K_NRPN, 54, 0, "ENV 2 VELOCITY: OFF"}, {K_NRPN, 53, 127, "ENV 2 (AMP) AMOUNT: FULL"},
+                   {K_NRPN, 69, 127, "LFO 2 AMOUNT: NONE"}, {K_NRPN, 64, 0, "LFO 1 CLOCK SYNC: OFF"}};
         v.push_back(d);
     }
     return v;
