@@ -1549,7 +1549,7 @@ Analysis analyse(const std::vector<float> &x, double sr, const Take &t, const St
     }
 
     /* a vibrato or tremolo (the LFO tests): the pitch every 10 ms, its swings' rate and depth */
-    if (s.test == T_LFO && a.f0 > 0.0f) {
+    if ((s.test == T_LFO || s.test == T_MCHECK) && a.f0 > 0.0f) {
         const int fl = (int)(sr * 0.04), fh = (int)(sr * 0.01);
         std::vector<float> c;
         for (int p = sOn + (int)(sr * 0.05); p + fl < t.noteOff; p += fh) {
@@ -1761,5 +1761,186 @@ const char *curveUnit(int test)
     case T_DDECAY: return "ms";
     default: return "dB";
     }
+}
+
+/* ================================================================================== MAP CHECK === */
+std::vector<Step> makeMapCheckPlan(const Device &d, const Timing &t)
+{
+    std::vector<Step> plan;
+    auto note = [&](int nt, float hold) {
+        Step s;
+        s.test = T_MCHECK, s.group = -1;
+        s.note = nt, s.velocity = 100;
+        s.holdS = hold, s.holdUntil = U_FIXED;
+        s.tailS = std::max(1.0f, std::min(3.0f, t.maxTailS)), s.tailUntil = U_SILENCE;
+        return s;
+    };
+    if (d.isDrum()) {
+        for (int vi = 0; vi < (int)d.drums.size(); ++vi) {
+            const auto &v = d.drums[(size_t)vi];
+            auto s = note(v.note, 0.06f);
+            s.voice = vi, s.velocity = 127, s.x = -1.0f, s.y = -1.0f, s.name = v.name;
+            plan.push_back(s);
+            for (int pi = 0; pi < (int)v.params.size(); ++pi) {
+                if (!v.params[(size_t)pi].ctl.sendable())
+                    continue;
+                for (float x : {0.0f, 1.0f}) {
+                    auto k = s;
+                    k.dsets.push_back({pi, x});
+                    k.x = x, k.y = (float)pi;
+                    k.name = v.name + " " + v.params[(size_t)pi].name + (x > 0.5f ? " 100 %" : " 0 %");
+                    plan.push_back(k);
+                }
+            }
+        }
+        return plan;
+    }
+    {
+        auto s = note(48, 1.5f);
+        s.x = -1.0f, s.y = -1.0f, s.name = "REST NOTE";
+        plan.push_back(s);
+    }
+    for (int r = 0; r < kRoles; ++r) {
+        const Control &c = d.ctl[(size_t)r];
+        if (!c.sendable())
+            continue;
+        if (r == R_WAVE && d.waves.size() < 2)
+            continue;
+        for (float x : {0.0f, 1.0f}) {
+            /* (where the control can be heard: the filter partly closed for the filter's controls, the filter envelope
+               opened up for its times, some LFO for its rate, a high note for key tracking) */
+            auto s = note(r == R_KEYTRACK ? 72 : 48, 0.7f);
+            auto set = [&](int role, float v) {
+                if (d.ctl[(size_t)role].sendable())
+                    s.sets.push_back({role, v});
+            };
+            const bool filterish = r == R_RESO || r == R_KEYTRACK || r == R_FENV_AMT || r == R_FENV_A || r == R_FENV_D || r == R_FENV_S ||
+                                   r == R_FENV_R;
+            if (filterish)
+                set(R_CUTOFF, 0.25f);
+            if (r == R_FENV_A || r == R_FENV_D || r == R_FENV_S || r == R_FENV_R) {
+                set(R_FENV_AMT, 1.0f);
+                if (r != R_FENV_S)
+                    set(R_FENV_S, 0.3f);
+            }
+            if (r == R_AMP_D || r == R_AMP_R)
+                set(R_AMP_S, 0.3f);
+            if (r == R_FENV_R)
+                set(R_AMP_R, 0.8f);   /* (the filter's release heard only while the note still rings) */
+            if (r == R_LFO_RATE)
+                set(R_LFO_AMT, 0.3f);
+            if (r == R_WAVE)
+                s.sets.push_back({R_WAVE, x > 0.5f ? (float)(d.waves.size() - 1) : 0.0f});
+            else
+                s.sets.push_back({r, x});
+            s.x = x, s.y = (float)r;
+            s.name = std::string(roleName(r)) + (x > 0.5f ? " 100 %" : " 0 %");
+            plan.push_back(s);
+        }
+    }
+    return plan;
+}
+
+std::vector<MapCheckLine> evaluateMapCheck(const Device &d, const std::vector<std::pair<Step, Analysis>> &results)
+{
+    std::vector<MapCheckLine> out;
+    auto lg = [](float a, float b) { return std::fabs(std::log2((std::max(a, 0.0f) + 5.0f) / (std::max(b, 0.0f) + 5.0f))); };
+    /* how different two notes are, in "clearly audible" units: 1 = a change anyone hears */
+    auto distance = [&](const Analysis &a, const Analysis &b) {
+        float dd = 0.0f;
+        if (a.centroidHz > 0.0f && b.centroidHz > 0.0f)
+            dd = std::max(dd, std::fabs(std::log2(a.centroidHz / b.centroidHz)) / 0.2f);
+        dd = std::max(dd, std::fabs(a.rmsDb - b.rmsDb) / 3.0f);
+        dd = std::max(dd, std::fabs(a.peakDb - b.peakDb) / 3.0f);
+        dd = std::max(dd, lg(a.attackMs, b.attackMs) / 0.6f);
+        dd = std::max(dd, lg(a.decayMs, b.decayMs) / 0.6f);
+        dd = std::max(dd, lg(a.releaseMs, b.releaseMs) / 0.6f);
+        if (d.isDrum())
+            dd = std::max(dd, lg(a.hitDecayMs, b.hitDecayMs) / 0.6f);   /* (a held note's "hit decay" is meaningless) */
+        if (a.modCents < 300.0f && b.modCents < 300.0f)                 /* (past that: no pitch to follow, noise) */
+            dd = std::max(dd, std::fabs(a.modCents - b.modCents) / 10.0f);
+        dd = std::max(dd, std::fabs(a.flatness - b.flatness) / 0.1f);
+        float top = -200.0f;
+        for (int k = 0; k < kBands; ++k)
+            top = std::max(top, std::max(a.bands[(size_t)k], b.bands[(size_t)k]));
+        for (int k = 0; k < kBands; ++k)
+            if (a.bands[(size_t)k] > top - 30.0f && b.bands[(size_t)k] > top - 30.0f)   /* (the bands that carry the sound, not the floor) */
+                dd = std::max(dd, std::fabs(a.bands[(size_t)k] - b.bands[(size_t)k]) / 9.0f);
+        if (getenv("CC_MAPDEBUG"))
+            std::fprintf(stderr, "peak %.1f/%.1f cent %.0f/%.0f rms %.1f/%.1f att %.0f/%.0f dec %.0f/%.0f rel %.0f/%.0f mod %.1f/%.1f flat %.3f/%.3f -> %.2f\n", a.peakDb, b.peakDb, a.centroidHz,
+                         b.centroidHz, a.rmsDb, b.rmsDb, a.attackMs, b.attackMs, a.decayMs, b.decayMs, a.releaseMs, b.releaseMs, a.modCents, b.modCents,
+                         a.flatness, b.flatness, dd);
+        if (getenv("CC_MAPDEBUG"))
+            for (int k = 0; k < kBands; ++k)
+                if (std::fabs(a.bands[(size_t)k] - b.bands[(size_t)k]) > 9.0f && a.bands[(size_t)k] > top - 30.0f && b.bands[(size_t)k] > top - 30.0f)
+                    std::fprintf(stderr, "  band %d %.1f/%.1f top %.1f\n", k, a.bands[(size_t)k], b.bands[(size_t)k], top);
+        return dd;
+    };
+    auto find = [&](float y, float x, int voice) -> const Analysis * {
+        for (auto &r : results)
+            if (std::fabs(r.first.y - y) < 0.01f && std::fabs(r.first.x - x) < 0.01f && r.first.voice == voice)
+                return &r.second;
+        return nullptr;
+    };
+    if (d.isDrum()) {
+        for (int vi = 0; vi < (int)d.drums.size(); ++vi) {
+            const auto &v = d.drums[(size_t)vi];
+            const Analysis *h = find(-1.0f, -1.0f, vi);
+            if (h == nullptr)
+                continue;
+            if (h->silent) {
+                out.push_back({v.name, 2, "Nothing heard on note " + std::to_string(v.note) + ": LEARN its note (hit its pad), or the wheel on NOTE"});
+                continue;
+            }
+            out.push_back({v.name, 0, "heard"});
+            for (int pi = 0; pi < (int)v.params.size(); ++pi) {
+                const Analysis *a = find((float)pi, 0.0f, vi), *b = find((float)pi, 1.0f, vi);
+                if (a == nullptr || b == nullptr)
+                    continue;
+                const bool ok = distance(*a, *b) >= 1.0f;
+                out.push_back({v.name + " " + v.params[(size_t)pi].name, ok ? 0 : 1,
+                               ok ? "works" : "No change heard: a wrong CC? Check it in the drum machine's MIDI settings, or make it BY HAND"});
+            }
+        }
+        return out;
+    }
+    const Analysis *rest = find(-1.0f, -1.0f, -1);
+    if (rest != nullptr) {
+        if (rest->silent)
+            out.push_back({"REST NOTE", 2, "Nothing heard: the synth's audio on this track's input, its MIDI channel, MIDI OUT"});
+        else {
+            bool clean = true;
+            if (rest->flatness > 0.25f)
+                out.push_back({"REST NOTE", 1, "It sounds noisy: NOISE (or a knob sent to the wrong number) is up. LEARN NOISE"}), clean = false;
+            if (rest->modCents > 12.0f)
+                out.push_back({"REST NOTE", 1, "Its pitch wobbles (" + std::to_string((int)std::lround(rest->modCents)) +
+                                                   " cents): the LFO is on. LFO AMOUNT: its rest, or LEARN it (some synths have none in the middle)"}),
+                    clean = false;
+            if (clean)
+                out.push_back({"REST NOTE", 0, "clean"});
+        }
+    }
+    for (int r = 0; r < kRoles; ++r) {
+        const Analysis *a = find((float)r, 0.0f, -1), *b = find((float)r, 1.0f, -1);
+        if (a == nullptr || b == nullptr)
+            continue;
+        if (a->silent && b->silent) {
+            out.push_back({roleName(r), 2, "Nothing heard at either end"});
+            continue;
+        }
+        const bool ok = distance(*a, *b) >= 1.0f;
+        out.push_back({roleName(r), ok ? 0 : 1, ok ? "works" : "No change heard: LEARN it (turn that knob on the synth), or check the synth takes CC / NRPN"});
+    }
+    /* (the filter's other controls are heard with the filter partly closed: a dead CUTOFF takes them along) */
+    bool cutoffDead = false;
+    for (auto &l : out)
+        if (l.what == roleName(R_CUTOFF) && l.status != 0)
+            cutoffDead = true;
+    if (cutoffDead)
+        for (auto &l : out)
+            for (int r : {R_RESO, R_KEYTRACK, R_FENV_AMT, R_FENV_A, R_FENV_D, R_FENV_S, R_FENV_R})
+                if (l.what == roleName(r) && l.status != 0)
+                    l.hint = "Fix CUTOFF first (this one is checked with the filter partly closed), then MAP CHECK again";
+    return out;
 }
 } // namespace cc

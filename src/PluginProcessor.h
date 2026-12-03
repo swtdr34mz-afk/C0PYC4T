@@ -94,6 +94,11 @@ public:
     juce::String levelCheck();
     std::atomic<bool> checking{false};
     juce::String checkResult;            /* (the level check's answer, once) */
+    /* MAP CHECK: does every control reach the synth? (its report: shown by the panel when mapReportSerial moves) */
+    juce::String mapCheck();
+    std::atomic<bool> mapping{false};
+    juce::String mapReport;
+    std::atomic<int> mapReportSerial{0}, mapBad{0};
     juce::File lastZip;
     juce::String takeMessage();          /* (a line for the bar, once) */
     int planSteps = 0;
@@ -144,7 +149,9 @@ private:
     ccp::PortIn portIn;
     juce::ThreadPool worker{1};
     juce::String message;
-    bool checkMode = false, wasRunning = false;
+    bool checkMode = false, wasRunning = false, mapMode = false;
+    std::vector<std::pair<cc::Step, cc::Analysis>> mapResults;
+    void finishMapCheck();
     juce::MidiBuffer out;
 
     /* LEARN's state: the NRPN being assembled per channel, what was seen (under a spin lock: two threads) */

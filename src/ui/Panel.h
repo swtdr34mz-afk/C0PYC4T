@@ -78,6 +78,8 @@ private:
     juce::Image bg;
     float bgScale = 0.0f, lastDensity = 0.0f;
     juce::String bgSig;
+    int mapSerialSeen = -1;
+    void showMapReport();
     bool wasMoving = false;
     std::vector<std::unique_ptr<juce::Component>> parts;
     std::vector<Knob *> knobs;
