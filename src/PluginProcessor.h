@@ -107,6 +107,9 @@ public:
     void learnAll();
     void learnSkip();
     void nextLearnAll(int role);
+    /* (drum machines) a voice's note: hit its pad */
+    std::atomic<int> learnNoteVoice{-1}, learnedNote{-1};
+    void learnNote(int voice);
     std::atomic<int> midiIn{0};
 
     /* ---- for the panel: the input's shape over the last two seconds (min / max every 4 ms) */

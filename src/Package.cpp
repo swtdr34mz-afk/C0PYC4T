@@ -13,8 +13,9 @@ namespace
 const char *testKey(int t)
 {
     static const char *n[] = {"noise_floor", "wave", "filter_reference", "filter", "noise_reference", "noise_filter", "sweep", "keytrack",
-                              "filter_env_decay", "filter_env_attack", "amp_attack", "amp_decay", "amp_release", "lfo", "velocity", "drift", "drive"};
-    return t >= 0 && t <= cc::T_DRIVE ? n[t] : "?";
+                              "filter_env_decay", "filter_env_attack", "amp_attack", "amp_decay", "amp_release", "lfo", "velocity", "drift", "drive",
+                              "drum_hit", "drum_repeat", "drum_pitch", "drum_decay", "drum_tone"};
+    return t >= 0 && t <= cc::T_DTONE ? n[t] : "?";
 }
 const char *detailName(int d)
 {
@@ -83,7 +84,7 @@ void Session::add(const cc::Take &meta, std::vector<float> l, std::vector<float>
         er += (double)t.r[(size_t)i] * t.r[(size_t)i];
     }
     const bool mono1 = same || er < el * 0.001 || el < er * 0.001;
-    const auto fname = juce::String(meta.step).paddedLeft('0', 3) + " " + safeName(juce::String(cc::groupName(s.group < 0 ? 0 : s.group))).toLowerCase() +
+    const auto fname = juce::String(meta.step).paddedLeft('0', 3) + " " + safeName(juce::String(cc::groupName(s.group < 0 ? 0 : s.group, dev.isDrum()))).toLowerCase() +
                        " - " + safeName(juce::String(s.name)).toLowerCase() + ".wav";
     auto file = folder.getChildFile("wav").getChildFile(s.group < 0 ? juce::String("000 noise floor.wav") : fname);
     file.deleteFile();
@@ -123,7 +124,8 @@ StepResult Session::result(int step) const
 const char *Session::chartName(int w)
 {
     static const char *n[kCharts] = {"FILTER CUTOFF", "FILTER ON NOISE", "KEY TRACK", "FILTER ENVELOPE", "AMP ENVELOPE", "LFO RATE",
-                                     "TUNING", "HARMONICS", "VELOCITY", "DRIFT", "DRIVE"};
+                                     "TUNING", "HARMONICS", "VELOCITY", "DRIFT", "DRIVE",
+                                     "DRUM VELOCITY", "DRUM PITCH", "DRUM DECAY", "DRUM TONE", "HIT TO HIT"};
     return w >= 0 && w < kCharts ? n[w] : "?";
 }
 
@@ -146,6 +148,11 @@ int Session::chartFor(int test)
     case cc::T_VELO: return C_VELOCITY;
     case cc::T_DRIFT: return C_DRIFT;
     case cc::T_DRIVE: return C_DRIVE;
+    case cc::T_DHIT: return C_DHITS;
+    case cc::T_DPITCH: return C_DPITCH;
+    case cc::T_DDECAY: return C_DDECAY;
+    case cc::T_DTONE: return C_DTONE;
+    case cc::T_DREP: return C_DREPEAT;
     default: return C_FILTER;
     }
 }
@@ -173,7 +180,35 @@ ChartData Session::chart(int which) const
             if (std::isfinite(y))
                 seriesFor(name).pts.push_back({x, y});
         };
+        auto voiceName = [&]() {
+            return s.voice >= 0 && s.voice < (int)dev.drums.size() ? juce::String(dev.drums[(size_t)s.voice].name) : juce::String("DRUM");
+        };
+        auto knobName = [&]() {
+            const int v = s.voice, p = (int)s.y;
+            return v >= 0 && v < (int)dev.drums.size() && p >= 0 && p < (int)dev.drums[(size_t)v].params.size()
+                       ? voiceName() + " " + dev.drums[(size_t)v].params[(size_t)p].name : voiceName();
+        };
         switch (which) {
+        case C_DHITS:
+            if (s.test == cc::T_DHIT && !a.silent)
+                put(voiceName(), s.x * 127.0f, a.peakDb);
+            break;
+        case C_DPITCH:
+            if (s.test == cc::T_DPITCH && !a.silent && a.hitPitchHz > 0.0f)
+                put(knobName(), s.x, a.hitPitchHz);
+            break;
+        case C_DDECAY:
+            if (s.test == cc::T_DDECAY && !a.silent && cc::curveValue(a, s.test) > 0.0f)
+                put(knobName(), s.x, cc::curveValue(a, s.test));
+            break;
+        case C_DTONE:
+            if (s.test == cc::T_DTONE && !a.silent && a.centroidHz > 0.0f)
+                put(knobName(), s.x, a.centroidHz);
+            break;
+        case C_DREPEAT:
+            if (s.test == cc::T_DREP && !a.silent)
+                put(voiceName(), s.x + 1.0f, a.peakDb);
+            break;
         case C_FILTER:
             if (s.test == cc::T_FILTER && a.cutoffHz > 0.0f && !a.silent && !a.cutoffBeyond)
                 put("RESO " + pct(s.y), s.x, a.cutoffHz);
@@ -264,6 +299,11 @@ ChartData Session::chart(int which) const
     case C_VELOCITY: c.xLabel = "VELOCITY", c.yLabel = "dB", c.xPercent = false, c.xMin = 0.0f, c.xMax = 127.0f, c.yMin = -60.0f, c.yMax = 0.0f; break;
     case C_DRIFT: c.xLabel = "NOTE PLAYED", c.yLabel = "cents", c.xPercent = false, c.xMin = 1.0f, c.xMax = 32.0f, c.yMin = -10.0f, c.yMax = 10.0f; break;
     case C_DRIVE: c.xLabel = "DRIVE KNOB", c.yLabel = "Hz", c.logY = true, c.yMin = 100.0f, c.yMax = 10000.0f; break;
+    case C_DHITS: c.xLabel = "VELOCITY", c.yLabel = "dB", c.xPercent = false, c.xMin = 0.0f, c.xMax = 127.0f, c.yMin = -60.0f, c.yMax = 0.0f; break;
+    case C_DPITCH: c.xLabel = "KNOB", c.yLabel = "Hz", c.logY = true, c.yMin = 20.0f, c.yMax = 5000.0f; break;
+    case C_DDECAY: c.xLabel = "KNOB", c.yLabel = "ms", c.logY = true, c.yMin = 5.0f, c.yMax = 30000.0f; break;
+    case C_DTONE: c.xLabel = "KNOB", c.yLabel = "Hz", c.logY = true, c.yMin = 100.0f, c.yMax = 15000.0f; break;
+    case C_DREPEAT: c.xLabel = "HIT", c.yLabel = "dB", c.xPercent = false, c.xMin = 1.0f, c.xMax = 16.0f, c.yMin = -60.0f, c.yMax = 0.0f; break;
     default: break;
     }
     /* linear axes grow to hold every point */
@@ -314,7 +354,7 @@ juce::var Session::toJson() const
         const auto &r = res[i];
         auto *x = new juce::DynamicObject();
         x->setProperty("index", (int)i);
-        x->setProperty("group", s.group < 0 ? juce::String("noise_floor") : juce::String(cc::groupKey(s.group)));
+        x->setProperty("group", s.group < 0 ? juce::String("noise_floor") : juce::String(dev.isDrum() ? juce::String(cc::groupName(s.group, true)).toLowerCase() : juce::String(cc::groupKey(s.group))));
         x->setProperty("test", testKey(s.test));
         x->setProperty("name", juce::String(s.name));
         x->setProperty("recorded", r.done);
@@ -325,6 +365,15 @@ juce::var Session::toJson() const
         x->setProperty("file", r.file);
         x->setProperty("note", s.note);
         x->setProperty("velocity", s.velocity);
+        if (s.voice >= 0 && s.voice < (int)dev.drums.size()) {
+            const auto &dv = dev.drums[(size_t)s.voice];
+            x->setProperty("voice", juce::String(dv.name));
+            auto *ks = new juce::DynamicObject();
+            for (auto &st : s.dsets)
+                if (st.role >= 0 && st.role < (int)dv.params.size())
+                    ks->setProperty(juce::String(dv.params[(size_t)st.role].name).toLowerCase().replaceCharacter(' ', '_'), num(st.v, 3).getDoubleValue());
+            x->setProperty("knobs", juce::var(ks));
+        }
         auto *sets = new juce::DynamicObject();
         for (auto &st : s.sets) {
             if (st.role == cc::R_WAVE && !dev.waves.empty())
@@ -366,6 +415,13 @@ juce::var Session::toJson() const
             an->setProperty("releaseMs", (double)a.releaseMs);
             an->setProperty("release60Ms", num(a.release60Ms, 1).getDoubleValue());
             an->setProperty("sustainDb", num(a.sustainDb, 2).getDoubleValue());
+            if (s.test >= cc::T_DHIT) {
+                an->setProperty("hitPitchHz", num(a.hitPitchHz, 2).getDoubleValue());
+                an->setProperty("hitEndPitchHz", num(a.hitEndPitchHz, 2).getDoubleValue());
+                an->setProperty("hitDecayMs", num(a.hitDecayMs, 1).getDoubleValue());
+                an->setProperty("hitDecay60Ms", num(a.hitDecay60Ms, 1).getDoubleValue());
+                an->setProperty("flatness", num(a.flatness, 4).getDoubleValue());
+            }
             if (s.test == cc::T_LFO) {
                 an->setProperty("modHz", num(a.modHz, 3).getDoubleValue());
                 an->setProperty("modCents", num(a.modCents, 1).getDoubleValue());

@@ -27,6 +27,42 @@ struct Sink : MidiSink {
     void send(int offset, const Msg &msg) override { m.queue.push_back({base + offset + 144, msg}); }   /* 3 ms */
 };
 
+
+/* a simulated drum machine: KICK (note 36: a sine falling from 180 to 55 Hz, its decay on CC 20), SNARE (38: noise) */
+struct DrumModel {
+    std::vector<std::pair<int64_t, Msg>> queue;
+    int64_t t = 0;
+    double ph = 0.0, kAmp = 0.0, kF = 55.0, sAmp = 0.0;
+    float decayKnob = 0.5f;
+    uint32_t rnd = 12345;
+    float tick()
+    {
+        for (size_t i = 0; i < queue.size();)
+            if (queue[i].first <= t) {
+                const Msg &m = queue[i].second;
+                if ((m.d[0] & 0xF0) == 0x90 && m.d[2] > 0) {
+                    if (m.d[1] == 36)
+                        kAmp = m.d[2] / 127.0, kF = 180.0;
+                    if (m.d[1] == 38)
+                        sAmp = 0.7 * m.d[2] / 127.0;
+                }
+                if ((m.d[0] & 0xF0) == 0xB0 && m.d[1] == 20)
+                    decayKnob = m.d[2] / 127.0f;
+                queue.erase(queue.begin() + (long)i);
+            } else
+                ++i;
+        ++t;
+        const double sr = 48000.0;
+        kF = 55.0 + (kF - 55.0) * std::exp(-1.0 / (0.03 * sr));
+        ph += 2.0 * 3.14159265358979 * kF / sr;
+        const double tau = 0.04 + 0.5 * decayKnob;
+        kAmp *= std::exp(-1.0 / (tau * sr));
+        sAmp *= std::exp(-1.0 / (0.12 * sr));
+        rnd = rnd * 1664525u + 1013904223u;
+        const double n = (double)(rnd >> 8) / 8388608.0 - 1.0;
+        return (float)(0.8 * kAmp * std::sin(ph) + sAmp * n + 1e-5 * n);
+    }
+};
 struct Result {
     Step step;
     Analysis a;
@@ -244,6 +280,74 @@ int main()
         check(r.start(rev2, makePlan(rev2, some, D_QUICK, tm), 1, tm), "STOP: starts again");
     }
 
+
+    /* ---- a drum machine: hits, a knob, the repeat */
+    {
+        Device dm;
+        dm.name = "TEST DRUMS";
+        DrumVoice k;
+        k.name = "KICK", k.note = 36;
+        DrumParam p;
+        p.name = "DECAY", p.ctl.kind = K_CC, p.ctl.number = 20, p.ctl.base = 0.5f;
+        k.params.push_back(p);
+        DrumVoice sn;
+        sn.name = "SNARE", sn.note = 38;
+        dm.drums = {k, sn};
+        std::array<bool, kGroups> g{};
+        g[G_WAVES] = g[G_FILTER] = g[G_SWEEP] = true;
+        Timing tm2;
+        tm2.maxTailS = 3.0f;
+        auto plan = makePlan(dm, g, D_QUICK, tm2);
+        check(groupNeeds(dm, G_FILTER).empty() && !groupNeeds(dm, G_LFO).empty(), "drums: KNOBS can run, LFO not");
+        check(plan.size() == 1 + 2 + 3 + 4 + 2 + 4, "drums: the plan (floor, kick 2 hits + 3 knob + 4 repeats, snare 2 + 4)", (double)plan.size());
+        DrumModel m;
+        Runner r;
+        r.prepare(48000.0, 20.0f);
+        r.start(dm, plan, 1, tm2);
+        struct DSink : MidiSink {
+            DrumModel &m;
+            int64_t base = 0;
+            explicit DSink(DrumModel &mm) : m(mm) {}
+            void send(int offset, const Msg &msg) override { m.queue.push_back({base + offset + 144, msg}); }
+        } sink(m);
+        std::vector<float> buf(256);
+        std::vector<std::pair<Step, Analysis>> res;
+        for (int b = 0; r.state.load() != Runner::DONE && b < 48000 * 120 / 256; ++b) {
+            for (auto &v : buf)
+                v = m.tick();
+            const float *ch[1] = {buf.data()};
+            sink.base = (int64_t)b * 256;
+            r.process(ch, 1, 256, sink);
+            int q;
+            while ((q = r.fetch()) >= 0) {
+                auto &t = r.take(q);
+                const Step &s = r.plan()[(size_t)t.step];
+                res.push_back({s, analyse(monoOf(t), 48000.0, t, s, r.floorDb.load())});
+                r.release(q);
+            }
+        }
+        check(r.state.load() == Runner::DONE, "drums: the run finishes");
+        float loud = 0, soft = 0, d0 = 0, d1 = 0, kp = 0, kpEnd = 0, kFlat = 1, sFlat = 0;
+        for (auto &x : res) {
+            const auto &s = x.first;
+            const auto &a = x.second;
+            if (s.test == T_DHIT && s.voice == 0)
+                (s.velocity == 127 ? loud : soft) = a.peakDb;
+            if (s.test == T_DDECAY && s.x < 0.01f)
+                d0 = curveValue(a, s.test);
+            if (s.test == T_DDECAY && s.x > 0.99f)
+                d1 = curveValue(a, s.test);
+            if (s.test == T_DREP && s.voice == 0)
+                kp = a.hitPitchHz, kpEnd = a.hitEndPitchHz, kFlat = a.flatness;
+            if (s.test == T_DREP && s.voice == 1)
+                sFlat = a.flatness;
+        }
+        check(loud > soft + 4.0f, "drums: velocity 127 louder than 64", loud - soft);
+        check(d1 > 3.0f * d0 && d0 > 50.0f, "drums: DECAY 100 % rings far longer than 0 %", d1 / std::max(1.0f, d0));
+        check(kp > 80.0f && kp < 200.0f, "drums: the kick's pitch at the hit", kp);
+        check(kpEnd > 40.0f && kpEnd < kp * 0.8f, "drums: the kick's pitch drops", kpEnd);
+        check(sFlat > kFlat * 5.0f, "drums: the snare is noisier than the kick", sFlat);
+    }
     std::printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
     return fails ? 1 : 0;
 }
