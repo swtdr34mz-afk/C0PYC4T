@@ -4,6 +4,9 @@ The newest first. To release a new version: raise the number in VERSION and put 
 "## <the new number>". After the merge into main the release is made by itself (build.yml), the downloads are
 built into it, and the Discord post follows.
 
+## 1.3.0
+- MAP CHECK (above the map): before a run, C0PYC4T plays a clean rest note and each control at both ends, and tells you what doesn't reach the synth (no change heard), a noisy or wobbling rest note (a knob sent to the wrong number, an LFO left on), or a drum voice that stays silent - each with what to do (LEARN it, check the synth's MIDI settings).
+
 ## 1.2.0
 - DRUM MODE: drum machines get their own tests: HITS (each voice at several velocities, the accent), KNOBS (each knob in a few positions: pitch, decay or tone; knobs without MIDI are turned by hand, C0PYC4T says where, then GO), REPEAT (the same hit again and again: how much an analog voice varies).
 - Every hit measured: level, how long it rings, its pitch just after the hit and 80 ms later (a kick's drop), how noisy it is; five new charts in the report.

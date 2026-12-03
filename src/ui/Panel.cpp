@@ -1011,6 +1011,17 @@ void Panel::build()
     labels[saveB] = "LOAD";
     buttons.push_back(saveB);
 
+    auto *mc = add<Btn>(428.0f, 171.0f, 66.0f, 20.0f, next());
+    mc->legend = "MAP CHECK";
+    mc->lit = [this] { return proc.mapping.load() ? ((juce::Time::getMillisecondCounter() / 220) % 2 ? 1.0f : 0.35f) : 0.0f; };
+    mc->onDown = [this] {
+        if (proc.mapping.load())
+            proc.stop();
+        else if (say)
+            say(proc.mapCheck());
+    };
+    labels[mc] = "MAP CHECK";
+    buttons.push_back(mc);
     auto *la = add<Btn>(570.0f, 171.0f, 62.0f, 20.0f, next());
     la->legend = "LEARN ALL";
     la->lit = [this] { return proc.learnAllOn.load() ? ((juce::Time::getMillisecondCounter() / 220) % 2 ? 1.0f : 0.35f) : 0.0f; };
@@ -1246,8 +1257,22 @@ void Panel::build()
     poll();
 }
 
+void Panel::showMapReport()
+{
+    dialog = std::make_unique<juce::AlertWindow>(proc.mapBad.load() == 0 ? "MAP CHECK: ALL GOOD" : "MAP CHECK", "", juce::MessageBoxIconType::NoIcon);
+    dialog->addTextBlock(proc.mapReport);
+    dialog->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    ccdlg::show(*this, *dialog, [](int) {});
+}
+
 void Panel::poll()
 {
+    if (mapSerialSeen < 0)
+        mapSerialSeen = proc.mapReportSerial.load();
+    else if (mapSerialSeen != proc.mapReportSerial.load()) {
+        mapSerialSeen = proc.mapReportSerial.load();
+        showMapReport();
+    }
     const bool moving = sharp.moving || dfui::inMotion();
     if (wasMoving && !moving)
         repaint();

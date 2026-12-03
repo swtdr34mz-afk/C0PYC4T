@@ -100,7 +100,7 @@ const char *groupKey(int g);
 std::string groupNeeds(const Device &d, int g);
 
 enum Test { T_NOISE, T_WAVE, T_FREF, T_FILTER, T_FNOISE_REF, T_FNOISE, T_SWEEP, T_KEYTRACK, T_FENV_D, T_FENV_A, T_AMP_A, T_AMP_D, T_AMP_R, T_LFO, T_VELO, T_DRIFT, T_DRIVE,
-           T_DHIT, T_DREP, T_DPITCH, T_DDECAY, T_DTONE };   /* (drums: a hit at a velocity, a repeat, a knob as pitch / length / tone) */
+           T_DHIT, T_DREP, T_DPITCH, T_DDECAY, T_DTONE, T_MCHECK };   /* (drums: a hit at a velocity, a repeat, a knob as pitch / length / tone) */
 enum Until { U_FIXED, U_PLATEAU, U_SILENCE };
 enum Detail { D_QUICK, D_NORMAL, D_FINE };
 
@@ -273,4 +273,14 @@ const char *curveUnit(int test);
 
 float noteHz(float note);
 std::string percent(float v);     /* "25 %" */
+
+/* MAP CHECK: before a run, is every control really reaching the synth? A rest note (clean: no noise, no wobble),
+ * then each control at its two ends (around a setting where it can be heard): something must change. */
+std::vector<Step> makeMapCheckPlan(const Device &d, const Timing &t);
+struct MapCheckLine {
+    std::string what;   /* "CUTOFF", "REST NOTE", "KICK" */
+    int status = 0;     /* 0 ok, 1 no effect / a problem, 2 nothing heard */
+    std::string hint;   /* what to do */
+};
+std::vector<MapCheckLine> evaluateMapCheck(const Device &d, const std::vector<std::pair<Step, Analysis>> &results);
 } // namespace cc

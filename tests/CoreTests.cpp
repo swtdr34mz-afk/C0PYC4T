@@ -281,6 +281,43 @@ int main()
     }
 
 
+
+    /* ---- MAP CHECK: the right map passes; a wrong cutoff number and a wobbling rest note are found */
+    {
+        Timing tm3;
+        tm3.maxTailS = 3.0f;
+        auto mc = [&](const Device &d) {
+            Model mm;
+            std::vector<std::pair<Step, Analysis>> rr;
+            for (auto &x : run(mm, d, makeMapCheckPlan(d, tm3), tm3))
+                rr.push_back({x.step, x.a});
+            return evaluateMapCheck(d, rr);
+        };
+        int bad = 0;
+        for (auto &l : mc(rev2))
+            if (l.status != 0) {
+                ++bad;
+                std::printf("      map check (right map) flags %s: %s\n", l.what.c_str(), l.hint.c_str());
+            }
+        check(bad == 0, "map check: the right map passes", bad);
+        Device wrong = rev2;
+        wrong.ctl[R_CUTOFF].number = 99;   /* (nothing there) */
+        bool cutoffFlagged = false;
+        for (auto &l : mc(wrong)) {
+            if (l.what == "CUTOFF" && l.status == 1)
+                cutoffFlagged = true;
+            if (l.status != 0)
+                std::printf("      map check (wrong cutoff) flags %s\n", l.what.c_str());
+        }
+        check(cutoffFlagged, "map check: a wrong cutoff number is found");
+        Device wob = rev2;
+        wob.ctl[R_LFO_AMT].base = 0.6f;
+        bool wobble = false;
+        for (auto &l : mc(wob))
+            if (l.what == "REST NOTE" && l.status == 1)
+                wobble = true;
+        check(wobble, "map check: an LFO left on at rest is found");
+    }
     /* ---- a drum machine: hits, a knob, the repeat */
     {
         Device dm;

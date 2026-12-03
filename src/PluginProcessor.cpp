@@ -447,7 +447,7 @@ juce::String CopycatProcessor::start()
     const auto t = timing();
     const auto route = outPort.isEmpty() ? juce::String("DAW MIDI out") : "port " + outPort;
     session = std::make_shared<ccp::Session>(device, plan, t, (int)value("detail"), sr, channel.load(), label, route, JucePlugin_VersionString);
-    checkMode = false;
+    checkMode = false, mapMode = false;
     if (!runner.start(device, plan, channel.load(), t)) {
         session.reset();
         return "Could not start (the audio is not running?)";
@@ -463,6 +463,49 @@ void CopycatProcessor::stop()
     runner.stop();
     if (session != nullptr && !checkMode)
         session->stopped = true;
+}
+
+juce::String CopycatProcessor::mapCheck()
+{
+    if (running())
+        return "Wait until the run is done";
+    auto plan = cc::makeMapCheckPlan(device, timing());
+    if (plan.empty())
+        return "MAP CHECK: nothing to check";
+    if (outPort.isNotEmpty() && !portOut.isOpen() && !portOut.use(outPort))
+        return "The MIDI port " + outPort + " could not be opened (in use by the DAW?)";
+    mapResults.clear();
+    checkMode = true;
+    mapMode = true;
+    mapping = true;
+    if (!runner.start(device, plan, channel.load(), timing())) {
+        mapping = false, mapMode = false;
+        return "Could not start (the audio is not running?)";
+    }
+    wasRunning = true;
+    return "MAP CHECK: " + juce::String((int)plan.size()) + " short notes, about " + juce::String((int)plan.size() * 2 / 60 + 1) + " min. Hands off the synth.";
+}
+
+void CopycatProcessor::finishMapCheck()
+{
+    mapping = false;
+    const auto lines = cc::evaluateMapCheck(device, mapResults);
+    juce::String rep;
+    int bad = 0;
+    for (auto &l : lines) {
+        if (l.status != 0)
+            ++bad;
+        rep << (l.status == 0 ? "OK    " : (l.status == 2 ? "SILENT  " : "CHECK  ")) << juce::String(l.what) << ": " << juce::String(l.hint) << "\n";
+    }
+    if (lines.empty())
+        rep = "Nothing was measured (stopped?)\n";
+    const bool stopped = (int)mapResults.size() < (int)runner.plan().size();
+    mapReport = (bad == 0 && !stopped ? juce::String("All good: every control reaches the synth. START away.\n\n")
+                                     : juce::String(bad) + " to look at" + (stopped ? " (stopped early)" : "") + ":\n\n") +
+                rep;
+    mapBad = bad;
+    mapReportSerial++;
+    message = bad == 0 && !stopped ? "MAP CHECK: all good" : "MAP CHECK: " + juce::String(bad) + " to look at";
 }
 
 juce::String CopycatProcessor::levelCheck()
@@ -490,6 +533,7 @@ juce::String CopycatProcessor::levelCheck()
     if (outPort.isNotEmpty() && !portOut.isOpen() && !portOut.use(outPort))
         return "The MIDI port " + outPort + " could not be opened (in use by the DAW?)";
     checkMode = true;
+    mapMode = false;
     checking = true;
     if (!runner.start(device, {s}, channel.load(), timing())) {
         checking = false;
@@ -521,6 +565,14 @@ void CopycatProcessor::messageThreadWork()
         meta.length = t.length;
         std::vector<float> l(t.l.begin(), t.l.begin() + t.length), r(t.r.begin(), t.r.begin() + t.length);
         runner.release(k);
+        if (checkMode && mapMode) {
+            meta.l = std::move(l);
+            meta.r = std::move(r);
+            const auto &st = runner.plan()[(size_t)juce::jmax(0, meta.step)];
+            mapResults.push_back({st, cc::analyse(cc::monoOf(meta), sr, meta, st, runner.floorDb.load())});
+            message = "MAP CHECK: " + juce::String((int)mapResults.size()) + " / " + juce::String((int)runner.plan().size()) + "  " + st.name;
+            continue;
+        }
         if (checkMode) {
             meta.l = std::move(l);
             meta.r = std::move(r);
@@ -553,7 +605,9 @@ void CopycatProcessor::messageThreadWork()
     }
     if (wasRunning && !running()) {
         wasRunning = false;
-        if (checkMode && checking.load()) {
+        if (checkMode && mapMode && mapping.load())
+            finishMapCheck();
+        else if (checkMode && checking.load()) {
             checking = false;
             message = "LEVEL CHECK stopped";
         }
