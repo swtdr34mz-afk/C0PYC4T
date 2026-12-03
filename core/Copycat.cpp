@@ -596,6 +596,10 @@ std::vector<Step> makePlan(const Device &d, const std::array<bool, kGroups> &gro
             if (has(R_FENV_S))
                 s.sets.push_back({R_FENV_S, 0.0f});
             s.sets.push_back({R_FENV_D, v});
+            /* a fixed hold, not "until settled": a filter closing slowly barely moves the level, which read as
+               settled at once (a decay of 2 ms). Longer for longer settings, at most MAX TAIL */
+            s.holdUntil = U_FIXED;
+            s.holdS = std::min(maxT, 0.6f + 25.0f * v * v * v);
             s.x = v;
             s.name = "FILTER DECAY " + percent(v);
             add(s);
