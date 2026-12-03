@@ -71,8 +71,19 @@ void openHostMenu(juce::Component &c, juce::RangedAudioParameter *p)
                 menu->showNativeMenu(ed->getMouseXYRelative());
 }
 
+juce::String drumRowName(const cc::Device &d, int r) { return r < (int)d.drums.size() ? juce::String(d.drums[(size_t)r].name) : juce::String(); }
+
 juce::String controlText(const cc::Device &d, int r)
 {
+    if (d.isDrum()) {
+        if (r >= (int)d.drums.size())
+            return {};
+        const auto &v = d.drums[(size_t)r];
+        juce::StringArray k;
+        for (auto &p : v.params)
+            k.add(juce::String(p.name) + (p.ctl.kind == cc::K_MANUAL ? "" : " (" + juce::String(cc::kindName(p.ctl.kind)) + " " + juce::String(p.ctl.number) + ")"));
+        return "NOTE " + juce::String(v.note) + "   " + (k.isEmpty() ? juce::String("NO KNOBS") : k.joinIntoString(", "));
+    }
     const auto &c = d.ctl[(size_t)r];
     switch (c.kind) {
     case cc::K_CC: return "CC " + juce::String(c.number) + (r == cc::R_WAVE && !d.waves.empty() ? "  " + juce::String((int)d.waves.size()) + " WAVES" : juce::String());
@@ -86,6 +97,8 @@ juce::String controlText(const cc::Device &d, int r)
 
 juce::String baseText(const cc::Device &d, int r)
 {
+    if (d.isDrum())
+        return r < (int)d.drums.size() ? juce::MidiMessage::getMidiNoteName(d.drums[(size_t)r].note, true, true, 3) : juce::String();
     const auto &c = d.ctl[(size_t)r];
     if (!c.used())
         return juce::String::fromUTF8("\xe2\x80\x94");
@@ -1014,8 +1027,8 @@ void Panel::build()
         auto *l = add<Lcd>(juce::Rectangle<float>(236.0f, y - 14.0f, 218.0f, 28.0f), next());
         l->size1 = 16.0f;
         l->line1 = [this, r] { return controlText(proc.device, r); };
-        l->active = [this, r] { return proc.device.ctl[(size_t)r].used(); };
-        l->colour = [this, r] { return proc.device.ctl[(size_t)r].kind == cc::K_MANUAL ? col::CYAN : col::AMBER; };
+        l->active = [this, r] { return proc.device.isDrum() ? r < (int)proc.device.drums.size() : proc.device.ctl[(size_t)r].used(); };
+        l->colour = [this, r] { return !proc.device.isDrum() && proc.device.ctl[(size_t)r].kind == cc::K_MANUAL ? col::CYAN : col::AMBER; };
         l->click = [this, r, l](const juce::MouseEvent &) { roleMenu(r, l); };
         labels[l] = cc::roleName(r);
         lcds.push_back(l);
@@ -1023,8 +1036,13 @@ void Panel::build()
         bl->size1 = 15.0f;
         bl->just = juce::Justification::centred;
         bl->line1 = [this, r] { return baseText(proc.device, r); };
-        bl->active = [this, r] { return proc.device.ctl[(size_t)r].used(); };
+        bl->active = [this, r] { return proc.device.isDrum() ? r < (int)proc.device.drums.size() : proc.device.ctl[(size_t)r].used(); };
         bl->wheel = [this, r](int d) {
+            if (proc.device.isDrum()) {
+                if (r < (int)proc.device.drums.size())
+                    proc.device.drums[(size_t)r].note = juce::jlimit(0, 127, proc.device.drums[(size_t)r].note + d);
+                return;
+            }
             auto &c = proc.device.ctl[(size_t)r];
             if (r == cc::R_WAVE && !proc.device.waves.empty())
                 c.base = (float)juce::jlimit(0, (int)proc.device.waves.size() - 1, (int)std::lround(c.base) + d);
@@ -1036,9 +1054,18 @@ void Panel::build()
         lcds.push_back(bl);
         auto *lb = add<Btn>(570.0f, y, 52.0f, 22.0f, next());
         lb->legend = "LEARN";
-        lb->lit = [this, r] { return proc.learnRole.load() == r ? ((juce::Time::getMillisecondCounter() / 220) % 2 ? 1.0f : 0.35f) : 0.0f; };
+        lb->lit = [this, r] {
+            const bool on = proc.device.isDrum() ? proc.learnNoteVoice.load() == r : proc.learnRole.load() == r;
+            return on ? ((juce::Time::getMillisecondCounter() / 220) % 2 ? 1.0f : 0.35f) : 0.0f;
+        };
+        lb->enabled = [this, r] { return !proc.device.isDrum() || r < (int)proc.device.drums.size(); };
         lb->onDown = [this, r] {
-            proc.learn(r);
+            if (proc.device.isDrum() && r >= (int)proc.device.drums.size())
+                return;
+            if (proc.device.isDrum())
+                proc.learnNote(r);
+            else
+                proc.learn(r);
             if (say)
                 say(proc.takeMessage());
         };
@@ -1052,21 +1079,23 @@ void Panel::build()
         auto *sw = toggle(CopycatProcessor::gid(gi), 2, cx, cy, next());
         juce::ignoreUnused(sw);
         auto *led = add<Led>(cx + 36.0f, cy - 10.0f, col::GREEN, 6.0f);
-        led->level = [this, gi] { return proc.value(CopycatProcessor::gid(gi)) > 0.5f ? 1.0f : 0.15f; };
+        led->level = [this, gi] { return proc.device.isDrum() && gi > cc::G_SWEEP ? 0.0f : (proc.value(CopycatProcessor::gid(gi)) > 0.5f ? 1.0f : 0.15f); };
         led->colour = [this, gi] { return cc::groupNeeds(proc.device, gi).empty() ? col::GREEN : col::RED; };
         leds.push_back(led);
         auto *st = add<Lcd>(juce::Rectangle<float>(cx + 28.0f, cy + 2.0f, 132.0f, 22.0f), next());
         st->size1 = 14.0f;
         st->line1 = [this, gi] {
+            if (proc.device.isDrum() && gi > cc::G_SWEEP)
+                return juce::String();   /* (a drum machine: three tests) */
             auto need = cc::groupNeeds(proc.device, gi);
             if (!need.empty())
                 return "NEEDS " + juce::String(need);
             return proc.value(CopycatProcessor::gid(gi)) > 0.5f ? juce::String("READY") : juce::String("OFF");
         };
-        st->colour = [this, gi] { return cc::groupNeeds(proc.device, gi).empty() ? col::AMBER : col::RED; };
-        st->active = [this, gi] { return proc.value(CopycatProcessor::gid(gi)) > 0.5f; };
+        st->colour = [this, gi] { return cc::groupNeeds(proc.device, gi).empty() || (proc.device.isDrum() && gi > cc::G_SWEEP) ? col::AMBER : col::RED; };
+        st->active = [this, gi] { return !(proc.device.isDrum() && gi > cc::G_SWEEP) && proc.value(CopycatProcessor::gid(gi)) > 0.5f; };
         st->click = [this, gi](const juce::MouseEvent &) { proc.setParam(CopycatProcessor::gid(gi), proc.value(CopycatProcessor::gid(gi)) > 0.5f ? 0.0f : 1.0f); };
-        labels[st] = cc::groupName(gi);
+        labels[st] = cc::groupName(gi, proc.device.isDrum());
         lcds.push_back(st);
     }
     toggle("detail", 3, 684.0f, 492.0f, next());
@@ -1269,6 +1298,10 @@ std::pair<juce::RangedAudioParameter *, juce::String> Panel::tipAt(juce::Compone
 /* ============================================================================= the menus === */
 void Panel::roleMenu(int r, juce::Component *target)
 {
+    if (proc.device.isDrum()) {
+        drumMenu(r, target);
+        return;
+    }
     auto &c = proc.device.ctl[(size_t)r];
     juce::PopupMenu m;
     m.addSectionHeader(juce::String(cc::roleName(r)) + ": HOW C0PYC4T MOVES IT");
@@ -1473,6 +1506,88 @@ void Panel::rename()
     });
 }
 
+void Panel::drumMenu(int r, juce::Component *target)
+{
+    auto &d = proc.device;
+    const bool isVoice = r < (int)d.drums.size();
+    juce::PopupMenu m;
+    if (isVoice) {
+        auto &v = d.drums[(size_t)r];
+        m.addSectionHeader(juce::String(v.name) + ": NOTE " + juce::String(v.note) + " (TURN THE WHEEL ON THE NOTE TO CHANGE IT)");
+        m.addItem(1, "LEARN THE NOTE: hit its pad", true, proc.learnNoteVoice.load() == r);
+        m.addItem(2, "Add a knob, turned BY HAND...");
+        m.addItem(3, "Add a knob, sent as CC...");
+        for (int i = 0; i < (int)v.params.size(); ++i)
+            m.addItem(100 + i, "Remove the knob " + juce::String(v.params[(size_t)i].name));
+        m.addSeparator();
+        m.addItem(4, "Rename this voice...");
+        m.addItem(5, "Remove this voice");
+    }
+    if ((int)d.drums.size() < cc::kRoles)
+        m.addItem(6, "Add a voice...");
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target), [this, r](int res) {
+        auto &dev = proc.device;
+        if (res == 0 || proc.running())
+            return;
+        auto ask = [this](const juce::String &title, const juce::String &what, bool withCC, std::function<void(juce::String, int)> done) {
+            dialog = std::make_unique<juce::AlertWindow>(title, what, juce::MessageBoxIconType::NoIcon);
+            dialog->addTextEditor("name", "", "Name:");
+            if (withCC)
+                dialog->addTextEditor("cc", "", "CC (0-127):");
+            dialog->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
+            dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+            ccdlg::show(*this, *dialog, [this, withCC, done](int k) {
+                if (k != 1 || dialog == nullptr)
+                    return;
+                auto n = dialog->getTextEditorContents("name").trim().toUpperCase().substring(0, 16);
+                const int c = withCC ? dialog->getTextEditorContents("cc").getIntValue() : -1;
+                if (n.isNotEmpty())
+                    done(n, c);
+            });
+        };
+        if (res == 1)
+            proc.learnNote(r);
+        else if (res == 2 || res == 3)
+            ask(res == 2 ? "A KNOB BY HAND" : "A KNOB BY CC", "Its name as on the panel (TUNE, DECAY, TONE ...): PITCH / TUNE are measured as pitch, DECAY as length, the rest as tone.",
+                res == 3, [this, r](juce::String n, int c) {
+                    if (r >= (int)proc.device.drums.size())
+                        return;
+                    cc::DrumParam p;
+                    p.name = n.toStdString();
+                    p.ctl.base = 0.5f;
+                    if (c >= 0)
+                        p.ctl.kind = cc::K_CC, p.ctl.number = juce::jlimit(0, 127, c);
+                    else
+                        p.ctl.kind = cc::K_MANUAL;
+                    proc.device.drums[(size_t)r].params.push_back(p);
+                    proc.deviceChanged();
+                });
+        else if (res >= 100 && r < (int)dev.drums.size()) {
+            auto &ps = dev.drums[(size_t)r].params;
+            if (res - 100 < (int)ps.size())
+                ps.erase(ps.begin() + (res - 100));
+            proc.deviceChanged();
+        } else if (res == 4)
+            ask("THE VOICE'S NAME", "As on the drum machine (KICK, SNARE 1 ...):", false, [this, r](juce::String n, int) {
+                if (r < (int)proc.device.drums.size())
+                    proc.device.drums[(size_t)r].name = n.toStdString();
+                proc.deviceChanged();
+            });
+        else if (res == 5 && r < (int)dev.drums.size() && dev.drums.size() > 1) {
+            dev.drums.erase(dev.drums.begin() + r);
+            proc.deviceChanged();
+        } else if (res == 6)
+            ask("A NEW VOICE", "Its name (then LEARN its note: hit its pad):", false, [this](juce::String n, int) {
+                cc::DrumVoice v;
+                v.name = n.toStdString();
+                v.note = proc.device.drums.empty() ? 36 : juce::jmin(127, proc.device.drums.back().note + 1);
+                proc.device.drums.push_back(v);
+                proc.deviceChanged();
+            });
+        repaint();
+    });
+}
+
 /* ============================================================================= the background === */
 juce::Image Panel::makeBackground(juce::Rectangle<float> area, float sc)
 {
@@ -1516,11 +1631,12 @@ juce::Image Panel::makeBackground(juce::Rectangle<float> area, float sc)
         g.setColour(P.withAlpha(0.35f));
         g.drawLine(66.0f, 156.0f, 604.0f, 156.0f, 1.0f);
         text(g, "MAP", 70.0f, 170.0f, 12.0f, P, true, 60.0f, juce::Justification::centredLeft);
-        text(g, "WHAT C0PYC4T MOVES", 112.0f, 170.0f, 10.0f, PS, true, 140.0f, juce::Justification::centredLeft);
-        text(g, "SENT AS  (CLICK)", 240.0f, 170.0f, 10.0f, PS, true, 140.0f, juce::Justification::centredLeft);
-        text(g, "REST", 494.0f, 170.0f, 10.0f, PS, true, 60.0f);
+        const bool drum = proc.device.isDrum();
+        text(g, drum ? "THE VOICES" : "WHAT C0PYC4T MOVES", 112.0f, 170.0f, 10.0f, PS, true, 140.0f, juce::Justification::centredLeft);
+        text(g, drum ? "NOTE, KNOBS  (CLICK)" : "SENT AS  (CLICK)", 240.0f, 170.0f, 10.0f, PS, true, 140.0f, juce::Justification::centredLeft);
+        text(g, drum ? "NOTE" : "REST", 494.0f, 170.0f, 10.0f, PS, true, 60.0f);
         for (int r = 0; r < cc::kRoles; ++r) {
-            text(g, cc::roleName(r), 68.0f, rowY(r), 11.5f, P, true, 164.0f, juce::Justification::centredLeft);
+            text(g, drum ? drumRowName(proc.device, r) : juce::String(cc::roleName(r)), 68.0f, rowY(r), 11.5f, P, true, 164.0f, juce::Justification::centredLeft);
             if (r > 0) {
                 g.setColour(P.withAlpha(0.12f));
                 g.drawLine(66.0f, rowY(r) - ROWH * 0.5f, 604.0f, rowY(r) - ROWH * 0.5f, 0.8f);
@@ -1530,7 +1646,7 @@ juce::Image Panel::makeBackground(juce::Rectangle<float> area, float sc)
         /* TESTS */
         for (int gi = 0; gi < cc::kGroups; ++gi) {
             const float cx = TG_X[gi / 5], cy = TG_Y[gi % 5];
-            text(g, cc::groupName(gi), cx + 46.0f, cy - 10.0f, 12.0f, P, true, 120.0f, juce::Justification::centredLeft);
+            text(g, cc::groupName(gi, proc.device.isDrum()), cx + 46.0f, cy - 10.0f, 12.0f, P, true, 120.0f, juce::Justification::centredLeft);
         }
         g.setColour(P.withAlpha(0.35f));
         g.drawLine(656.0f, 424.0f, 994.0f, 424.0f, 1.0f);
@@ -1668,6 +1784,14 @@ void Panel::paint(juce::Graphics &g)
     if (sharp.moving || (lastDensity > 0.0f && std::fabs(density - lastDensity) > 0.001f))
         dfui::markMotion();
     lastDensity = density;
+    {
+        /* (the printed names follow the device: a drum machine's voices, its tests) */
+        juce::String sig = proc.device.isDrum() ? "D" : "S";
+        for (auto &v : proc.device.drums)
+            sig << v.name << "|";
+        if (sig != bgSig)
+            bgSig = sig, bg = {};
+    }
     const float full = dfui::bucket(juce::jlimit(0.5f, 3.0f, sharp.full(density)));
     if (bg.isNull() || (!dfui::inMotion() && std::fabs(full - bgScale) > 0.01f)) {
         bgScale = full;

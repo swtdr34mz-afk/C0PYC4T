@@ -60,6 +60,7 @@ public:
     struct Screen;
 
     void roleMenu(int role, juce::Component *target);
+    void drumMenu(int voice, juce::Component *target);
     void outMenu(juce::Component *target);
     void inMenu(juce::Component *target);
     void channelMenu(juce::Component *target);
@@ -76,6 +77,7 @@ private:
     juce::SharedResourcePointer<Shared> shared;
     juce::Image bg;
     float bgScale = 0.0f, lastDensity = 0.0f;
+    juce::String bgSig;
     bool wasMoving = false;
     std::vector<std::unique_ptr<juce::Component>> parts;
     std::vector<Knob *> knobs;

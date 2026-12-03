@@ -188,6 +188,11 @@ void CopycatProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
 /* ============================================================================ LEARN === */
 void CopycatProcessor::midiFromSynth(const juce::MidiMessage &m)
 {
+    if (m.isNoteOn() && learnNoteVoice.load() >= 0) {
+        learnedNote = m.getNoteNumber();
+        midiIn++;
+        return;
+    }
     if (!m.isController())
         return;
     midiIn++;
@@ -234,12 +239,32 @@ void CopycatProcessor::midiFromSynth(const juce::MidiMessage &m)
     }
 }
 
+void CopycatProcessor::learnNote(int voice)
+{
+    if (running() || voice < 0 || voice >= (int)device.drums.size())
+        return;
+    if (learnNoteVoice.load() == voice) {
+        /* a second click: off (in LEARN ALL: the next voice) */
+        learnNoteVoice = -1;
+        if (learnAllOn.load())
+            nextLearnAll(voice + 1);
+        else
+            message = "LEARN off";
+        return;
+    }
+    learnedNote = -1;
+    learnRole = -1;
+    learnNoteVoice = voice;
+    message = juce::String("LEARN: hit the pad of ") + device.drums[(size_t)voice].name + " (its note)";
+}
+
 void CopycatProcessor::learnAll()
 {
     if (running())
         return;
     if (learnAllOn.load()) {
         learnAllOn = false;
+        learnNoteVoice = -1;
         learnRole = -1;
         message = "LEARN ALL off";
         return;
@@ -261,6 +286,18 @@ void CopycatProcessor::learnSkip()
 void CopycatProcessor::nextLearnAll(int role)
 {
     learnRole = -1;
+    if (device.isDrum()) {
+        learnNoteVoice = -1;
+        if (role >= (int)device.drums.size()) {
+            learnAllOn = false;
+            message = "LEARN ALL done: SAVE keeps it as a device (send the file to swtdr34mz on Discord)";
+            return;
+        }
+        learnNote(role);
+        message = "LEARN ALL " + juce::String(role + 1) + "/" + juce::String((int)device.drums.size()) + ": hit the pad of " +
+                  device.drums[(size_t)role].name + " (not on it: click its LEARN)";
+        return;
+    }
     if (role >= cc::kRoles) {
         learnAllOn = false;
         message = "LEARN ALL done: SAVE keeps it as a device (send the file to swtdr34mz on Discord)";
@@ -299,6 +336,20 @@ void CopycatProcessor::learn(int role)
 
 void CopycatProcessor::finishLearn()
 {
+    {
+        const int v = learnNoteVoice.load(), n = learnedNote.load();
+        if (v >= 0 && n >= 0 && v < (int)device.drums.size()) {
+            device.drums[(size_t)v].note = n;
+            learnNoteVoice = -1;
+            learnedNote = -1;
+            deviceChanged();
+            if (learnAllOn.load())
+                nextLearnAll(v + 1);
+            else
+                message = juce::String("LEARN: ") + device.drums[(size_t)v].name + " = note " + juce::String(n);
+            return;
+        }
+    }
     const int role = learnRole.load();
     if (role < 0)
         return;
@@ -427,6 +478,14 @@ juce::String CopycatProcessor::levelCheck()
     s.note = 48;
     s.holdS = 1.5f;
     s.tailS = 0.3f;
+    if (device.isDrum()) {
+        /* (a drum machine: one hard hit of its first voice, the loudest it gets) */
+        s.voice = 0;
+        s.note = device.drums.front().note;
+        s.velocity = 127;
+        s.holdS = 0.06f;
+        s.tailS = 1.5f;
+    }
     s.name = "LEVEL CHECK";
     if (outPort.isNotEmpty() && !portOut.isOpen() && !portOut.use(outPort))
         return "The MIDI port " + outPort + " could not be opened (in use by the DAW?)";
@@ -476,7 +535,7 @@ void CopycatProcessor::messageThreadWork()
             else if (a.peakDb < -20.0f)
                 checkResult = "LEVEL CHECK: " + juce::String(pk) + " dB - quiet. Turn the input gain up (best: -12 to -6 dB)";
             else
-                checkResult = "LEVEL CHECK: " + juce::String(pk) + " dB, " + juce::String(a.f0, 1) + " Hz - good";
+                checkResult = "LEVEL CHECK: " + juce::String(pk) + " dB" + (device.isDrum() ? juce::String() : ", " + juce::String(a.f0, 1) + " Hz") + " - good";
             if (!a.silent && std::fabs(a.cents) > 60.0f)
                 checkResult << ". The note is " << juce::String((int)std::lround(a.cents)) << " cents off: is the synth transposed?";
             message = checkResult;

@@ -282,6 +282,12 @@ int main(int argc, char **argv)
         demo(proc, rig, 40.0);
         juce::File dir = juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]);
         dir.createDirectory();
+        if (auto *dv = getenv("DEVICE")) /* (a device by its index: the panel for a drum machine) */
+        {
+            proc.stop();
+            proc.device = cc::builtInDevices()[(size_t)juce::String(dv).getIntValue()];
+            proc.deviceChanged();
+        }
         std::unique_ptr<juce::AudioProcessorEditor> ed(proc.createEditor());
         ed->setSize(cui::Panel::W, cui::Panel::H + cui::Bar::H);
         auto *ce = dynamic_cast<CopycatEditor *>(ed.get());

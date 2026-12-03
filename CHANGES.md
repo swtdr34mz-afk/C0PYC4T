@@ -4,6 +4,11 @@ The newest first. To release a new version: raise the number in VERSION and put 
 "## <the new number>". After the merge into main the release is made by itself (build.yml), the downloads are
 built into it, and the Discord post follows.
 
+## 1.2.0
+- DRUM MODE: drum machines get their own tests: HITS (each voice at several velocities, the accent), KNOBS (each knob in a few positions: pitch, decay or tone; knobs without MIDI are turned by hand, C0PYC4T says where, then GO), REPEAT (the same hit again and again: how much an analog voice varies).
+- Every hit measured: level, how long it rings, its pitch just after the hit and 80 ms later (a kick's drop), how noisy it is; five new charts in the report.
+- New devices: ARTURIA DRUMBRUTE IMPACT, ERICA HEXDRUMS (notes and knobs, the knobs by hand) and GENERIC DRUMS; a voice's menu adds knobs (by hand or CC), renames, adds or removes voices; LEARN / LEARN ALL learn the notes from the pads.
+
 ## 1.1.2
 - Velocity: the test now shuts the filter halfway and holds its envelope up, so a synth whose velocity moves the filter (e.g. the Take 5) shows it; the report lists each step's brightness next to its level.
 

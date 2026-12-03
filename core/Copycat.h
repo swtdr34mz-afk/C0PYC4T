@@ -66,6 +66,16 @@ struct Wave {
     int value = 0;                /* the raw value of the device's WAVE control */
 };
 
+/* a drum machine's voice (KICK, SNARE ...): the note that plays it and its knobs (by CC / NRPN, or BY HAND) */
+struct DrumParam {
+    std::string name;             /* "DECAY", "TUNE" ... (PITCH / TUNE: measured as pitch, DECAY: as length, else tone) */
+    Control ctl;                  /* (its base: where it rests) */
+};
+struct DrumVoice {
+    std::string name;             /* "KICK" */
+    int note = 36;
+    std::vector<DrumParam> params;
+};
 struct Device {
     std::string name = "GENERIC CC";
     std::string notes;            /* what the user should know (global settings on the synth) */
@@ -73,6 +83,8 @@ struct Device {
     std::vector<Wave> waves;
     std::vector<Fixed> fixed;
     std::vector<uint8_t> sysexInit;   /* (sent once at the start, if any: a complete basic program) */
+    std::vector<DrumVoice> drums;     /* a drum machine: its voices (then the tests are HITS, KNOBS, REPEAT) */
+    bool isDrum() const { return !drums.empty(); }
     int sawIndex() const;         /* the wave the filter is measured with: the one named SAW, else the first */
 };
 
@@ -82,11 +94,13 @@ std::vector<Device> builtInDevices();
 /* ------------------------------------------------------------------------------------------------- the plan --- */
 enum Group { G_WAVES, G_FILTER, G_SWEEP, G_KEYTRACK, G_FENV, G_AMP, G_LFO, G_VELO, G_DRIFT, G_DRIVE, kGroups };
 const char *groupName(int g);     /* "WAVES", "FILTER", ... */
+const char *groupName(int g, bool drum);   /* (a drum machine: HITS, KNOBS, REPEAT in the first three; the rest unused) */
 const char *groupKey(int g);
 /* what a group needs mapped; empty if it can run (else the first missing role's name) */
 std::string groupNeeds(const Device &d, int g);
 
-enum Test { T_NOISE, T_WAVE, T_FREF, T_FILTER, T_FNOISE_REF, T_FNOISE, T_SWEEP, T_KEYTRACK, T_FENV_D, T_FENV_A, T_AMP_A, T_AMP_D, T_AMP_R, T_LFO, T_VELO, T_DRIFT, T_DRIVE };
+enum Test { T_NOISE, T_WAVE, T_FREF, T_FILTER, T_FNOISE_REF, T_FNOISE, T_SWEEP, T_KEYTRACK, T_FENV_D, T_FENV_A, T_AMP_A, T_AMP_D, T_AMP_R, T_LFO, T_VELO, T_DRIFT, T_DRIVE,
+           T_DHIT, T_DREP, T_DPITCH, T_DDECAY, T_DTONE };   /* (drums: a hit at a velocity, a repeat, a knob as pitch / length / tone) */
 enum Until { U_FIXED, U_PLATEAU, U_SILENCE };
 enum Detail { D_QUICK, D_NORMAL, D_FINE };
 
@@ -106,6 +120,8 @@ struct Step {
     int sweepRole = -1;           /* a knob turned from sweepFrom to sweepTo while the note is held */
     float sweepFrom = 0.0f, sweepTo = 1.0f;
     float x = 0.0f, y = 0.0f;     /* the varied values (for the curves): the knob, a second one (resonance) */
+    int voice = -1;               /* (drums) the voice; its knobs at their base, but those in dsets */
+    std::vector<Set> dsets;       /* (drums: role = the voice's knob index) */
     bool manual = false;          /* a knob to be turned by hand first: waits for GO */
     std::string prompt;           /* (what to turn, by hand) */
 };
@@ -235,6 +251,9 @@ struct Analysis {
     float modHz = 0.0f, modCents = 0.0f, modDb = 0.0f;
     float zcModHz = 0.0f;                        /* (the rate from the period-by-period pitch: fast LFOs) */   /* a vibrato / tremolo: its rate and depth */
     float cutoffHz = 0.0f, peakGainDb = 0.0f, peakHz = 0.0f;   /* (filter tests, against their reference) */
+    float hitPitchHz = 0.0f, hitEndPitchHz = 0.0f;   /* (drums) the strongest partial just after the hit and 80 ms later (a kick's drop) */
+    float hitDecayMs = 0.0f, hitDecay60Ms = 0.0f;    /* (drums) the peak to 20 dB below; and to 60 dB, from the slope */
+    float flatness = 0.0f;                           /* (drums) 0 tone .. 1 noise, the first 100 ms */
 };
 
 /* mono: the take's two channels as one (the louder one alone, when the other is all but silent) */

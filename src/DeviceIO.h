@@ -28,6 +28,37 @@ inline int kindFromKey(const juce::String &s)
     return cc::K_NONE;
 }
 
+inline juce::var controlToVar(const cc::Control &c)
+{
+    auto *x = new juce::DynamicObject();
+    x->setProperty("kind", kindKey(c.kind));
+    if (c.kind == cc::K_CC || c.kind == cc::K_NRPN)
+        x->setProperty("number", c.number);
+    x->setProperty("lo", c.lo);
+    x->setProperty("hi", c.hi);
+    x->setProperty("base", (double)c.base);
+    if (c.bipolar)
+        x->setProperty("bipolar", true);
+    if (c.msbOnly)
+        x->setProperty("msbOnly", true);
+    return juce::var(x);
+}
+
+inline void controlFromVar(const juce::var &x, cc::Control &c)
+{
+    c.kind = kindFromKey(x.getProperty("kind", "none").toString());
+    c.number = juce::jlimit(0, 16383, (int)x.getProperty("number", 0));
+    if (c.kind == cc::K_CC)
+        c.number = juce::jlimit(0, 127, c.number);
+    c.lo = juce::jlimit(0, 16383, (int)x.getProperty("lo", 0));
+    c.hi = juce::jlimit(c.lo, 16383, (int)x.getProperty("hi", 127));
+    c.base = juce::jlimit(0.0f, 1.0f, (float)(double)x.getProperty("base", 0.0));
+    c.bipolar = (bool)x.getProperty("bipolar", false);
+    c.msbOnly = (bool)x.getProperty("msbOnly", false);
+    if (c.msbOnly)
+        c.hi = juce::jmin(c.hi, 127);
+}
+
 inline juce::var deviceToVar(const cc::Device &d)
 {
     auto *o = new juce::DynamicObject();
@@ -70,6 +101,23 @@ inline juce::var deviceToVar(const cc::Device &d)
         f.add(juce::var(x));
     }
     o->setProperty("fixed", f);
+    if (d.isDrum()) {
+        juce::Array<juce::var> dr;
+        for (auto &dv : d.drums) {
+            auto *x = new juce::DynamicObject();
+            x->setProperty("name", juce::String(dv.name));
+            x->setProperty("note", dv.note);
+            juce::Array<juce::var> ps;
+            for (auto &p : dv.params) {
+                auto pv = controlToVar(p.ctl);
+                pv.getDynamicObject()->setProperty("name", juce::String(p.name));
+                ps.add(pv);
+            }
+            x->setProperty("knobs", ps);
+            dr.add(juce::var(x));
+        }
+        o->setProperty("drums", dr);
+    }
     if (!d.sysexInit.empty())
         o->setProperty("sysex", juce::String::toHexString(d.sysexInit.data(), (int)d.sysexInit.size()));
     return juce::var(o);
@@ -100,6 +148,21 @@ inline bool deviceFromVar(const juce::var &v, cc::Device &d)
         if (c.msbOnly)
             c.hi = juce::jmin(c.hi, 127);
     }
+    if (auto *dr = v.getProperty("drums", {}).getArray())
+        for (auto &x : *dr) {
+            cc::DrumVoice dv;
+            dv.name = x.getProperty("name", "DRUM").toString().toUpperCase().substring(0, 16).toStdString();
+            dv.note = juce::jlimit(0, 127, (int)x.getProperty("note", 36));
+            if (auto *ps = x.getProperty("knobs", {}).getArray())
+                for (auto &p : *ps) {
+                    cc::DrumParam dp;
+                    dp.name = p.getProperty("name", "KNOB").toString().toUpperCase().substring(0, 16).toStdString();
+                    controlFromVar(p, dp.ctl);
+                    if (dp.ctl.used())
+                        dv.params.push_back(dp);
+                }
+            d.drums.push_back(dv);
+        }
     if (auto *w = v.getProperty("waves", {}).getArray())
         for (auto &x : *w)
             d.waves.push_back({x.getProperty("name", "WAVE").toString().toUpperCase().substring(0, 16).toStdString(),

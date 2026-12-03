@@ -174,6 +174,46 @@ std::vector<Device> builtInDevices()
                    {K_NRPN, 69, 127, "LFO 2 AMOUNT: NONE"}, {K_NRPN, 64, 0, "LFO 1 CLOCK SYNC: OFF"}};
         v.push_back(d);
     }
+    {
+        /* drum machines whose knobs take no MIDI: their notes; the knobs BY HAND (C0PYC4T says where to turn, then GO) */
+        auto hand = [](const char *name) {
+            DrumParam p;
+            p.name = name;
+            p.ctl.kind = K_MANUAL;
+            p.ctl.base = 0.5f;
+            return p;
+        };
+        auto voice = [&](const char *name, int note, std::initializer_list<const char *> knobs) {
+            DrumVoice dv;
+            dv.name = name, dv.note = note;
+            for (auto *k : knobs)
+                dv.params.push_back(hand(k));
+            return dv;
+        };
+        Device d;
+        d.name = "GENERIC DRUMS";
+        d.notes = "The General MIDI drum notes. Your drum machine's notes: LEARN ALL (hit each pad). Its knobs: add them (a voice's menu).";
+        d.drums = {voice("KICK", 36, {}), voice("SNARE", 38, {}), voice("CLAP", 39, {}), voice("CL HAT", 42, {}), voice("OP HAT", 46, {}),
+                   voice("LO TOM", 45, {}), voice("HI TOM", 50, {}), voice("RIM", 37, {}), voice("CYMBAL", 49, {})};
+        v.push_back(d);
+        Device b;
+        b.name = "ARTURIA DRUMBRUTE IMPACT";
+        b.notes = "Its default drum map (36..45; MIDI Control Center can change it). Its knobs take no MIDI: by hand. "
+                  "The accent: velocity over its threshold.";
+        b.drums = {voice("KICK", 36, {"TUNE", "DECAY"}), voice("SNARE 1", 37, {"TONE", "DECAY"}), voice("SNARE 2", 38, {"TONE", "DECAY"}),
+                   voice("TOM HIGH", 39, {"TUNE"}),      voice("TOM LOW", 40, {"TUNE"}),          voice("CYMBAL", 41, {"DECAY"}),
+                   voice("COWBELL", 42, {}),             voice("CLOSED HAT", 43, {}),             voice("OPEN HAT", 44, {"DECAY"}),
+                   voice("FM DRUM", 45, {"DECAY"})};
+        v.push_back(b);
+        Device h;
+        h.name = "ERICA HEXDRUMS";
+        h.notes = "Its voices on notes 36..45 (check the order with LEARN ALL: hit each pad). Its knobs take no MIDI: by hand.";
+        h.drums = {voice("BD1", 36, {"PITCH", "DECAY"}), voice("BD2", 37, {"PITCH", "DECAY", "TONE"}), voice("MACHINE", 38, {"PITCH", "DECAY"}),
+                   voice("SNARE", 39, {"PITCH", "DECAY", "TONE"}), voice("CLAP", 40, {"PITCH"}),          voice("RIM", 41, {"PITCH"}),
+                   voice("OPEN HAT", 42, {"PITCH", "DECAY"}), voice("CLOSED HAT", 43, {}),             voice("CRASH", 44, {"PITCH", "DECAY"}),
+                   voice("RIDE", 45, {"PITCH", "DECAY"})};
+        v.push_back(h);
+    }
     return v;
 }
 
@@ -181,6 +221,13 @@ std::vector<Device> builtInDevices()
 const char *groupName(int g)
 {
     static const char *n[kGroups] = {"WAVES", "FILTER", "SWEEP", "KEY TRACK", "FILTER ENV", "AMP ENV", "LFO", "VELOCITY", "DRIFT", "DRIVE"};
+    return g >= 0 && g < kGroups ? n[g] : "?";
+}
+const char *groupName(int g, bool drum)
+{
+    if (!drum)
+        return groupName(g);
+    static const char *n[kGroups] = {"HITS", "KNOBS", "REPEAT", "", "", "", "", "", "", ""};
     return g >= 0 && g < kGroups ? n[g] : "?";
 }
 const char *groupKey(int g)
@@ -191,6 +238,17 @@ const char *groupKey(int g)
 
 std::string groupNeeds(const Device &d, int g)
 {
+    if (d.isDrum()) {
+        if (g == G_WAVES || g == G_SWEEP)
+            return {};
+        if (g == G_FILTER) {
+            for (auto &v : d.drums)
+                if (!v.params.empty())
+                    return {};
+            return "A KNOB";
+        }
+        return "A SYNTH";
+    }
     auto need = [&](int r) -> std::string { return d.ctl[(size_t)r].used() ? std::string() : std::string(roleName(r)); };
     switch (g) {
     case G_FILTER: return need(R_CUTOFF);
@@ -233,8 +291,106 @@ std::string noteName(int n)
 }
 } // namespace
 
+namespace
+{
+int drumTest(const std::string &name)
+{
+    auto has = [&](const char *w) { return name.find(w) != std::string::npos; };
+    if (has("PITCH") || has("TUNE") || has("FREQ"))
+        return T_DPITCH;
+    if (has("DECAY") || has("LENGTH") || has("RELEASE") || has("GATE"))
+        return T_DDECAY;
+    return T_DTONE;
+}
+
+/* a drum machine: per voice its hits at several velocities (HITS), each knob in a few positions (KNOBS: two hits each;
+ * a knob turned by hand waits for GO, and goes back to where it rests afterwards), the same hit again and again (REPEAT:
+ * how much an analog voice varies from hit to hit). A hit: the note 60 ms, then until it has died away. */
+std::vector<Step> makeDrumPlan(const Device &d, const std::array<bool, kGroups> &groups, int detail, const Timing &t)
+{
+    std::vector<Step> plan;
+    const float maxT = std::max(1.0f, t.maxTailS);
+    {
+        Step s;
+        s.test = T_NOISE;
+        s.group = -1;
+        s.name = "NOISE FLOOR";
+        s.note = -1;
+        s.holdS = 1.5f;
+        s.tailS = 0.0f;
+        plan.push_back(s);
+    }
+    std::string backPrompt;   /* (a knob turned by hand: back to its rest before the next step) */
+    auto hit = [&](const DrumVoice &v, int vi, int group, int test, int vel, const std::string &name) {
+        Step s;
+        s.group = group, s.test = test, s.voice = vi;
+        s.note = v.note, s.velocity = vel;
+        s.holdS = 0.06f, s.holdUntil = U_FIXED;
+        s.tailS = maxT, s.tailUntil = U_SILENCE;
+        s.name = v.name + " " + name;
+        if (!backPrompt.empty()) {
+            s.manual = true, s.prompt = backPrompt;
+            backPrompt.clear();
+        }
+        return s;
+    };
+    for (int vi = 0; vi < (int)d.drums.size(); ++vi) {
+        const auto &v = d.drums[(size_t)vi];
+        if (groups[G_WAVES]) {
+            std::vector<int> vels = detail == D_QUICK ? std::vector<int>{127, 64} : detail == D_NORMAL ? std::vector<int>{127, 100, 64, 32}
+                                                                                                    : std::vector<int>{127, 112, 96, 80, 64, 48, 32, 16};
+            for (int vel : vels) {
+                auto s = hit(v, vi, G_WAVES, T_DHIT, vel, "VEL " + std::to_string(vel));
+                s.x = (float)vel / 127.0f;
+                plan.push_back(s);
+            }
+        }
+        if (groups[G_FILTER])
+            for (int pi = 0; pi < (int)v.params.size(); ++pi) {
+                const auto &p = v.params[(size_t)pi];
+                if (!p.ctl.used())
+                    continue;
+                const bool hand = p.ctl.kind == K_MANUAL;
+                const int n = hand ? (detail == D_FINE ? 5 : 3) : pick(detail, 3, 5, 9);
+                const int hits = detail == D_QUICK ? 1 : 2;
+                const int test = drumTest(p.name);
+                for (float x : spread(n))
+                    for (int h = 0; h < hits; ++h) {
+                        auto s = hit(v, vi, G_FILTER, test, 100, p.name + " " + percent(x));
+                        s.dsets.push_back({pi, x});
+                        s.x = x, s.y = (float)pi;
+                        if (hand && h == 0)
+                            s.manual = true, s.prompt = "Turn " + v.name + " " + p.name + " to " + percent(x);
+                        plan.push_back(s);
+                    }
+                if (hand)
+                    backPrompt = "Turn " + v.name + " " + p.name + " back to " + percent(p.ctl.base);
+            }
+        if (groups[G_SWEEP]) {
+            const int n = pick(detail, 4, 8, 16);
+            for (int k = 0; k < n; ++k) {
+                auto s = hit(v, vi, G_SWEEP, T_DREP, 100, "HIT " + std::to_string(k + 1));
+                s.x = (float)k;
+                plan.push_back(s);
+            }
+        }
+    }
+    if (!backPrompt.empty()) {
+        /* (the last knob back by hand: a step of its own, the noise floor once more) */
+        Step s = plan.front();
+        s.name = "DONE";
+        s.manual = true, s.prompt = backPrompt;
+        s.holdS = 0.3f;
+        plan.push_back(s);
+    }
+    return plan;
+}
+} // namespace
+
 std::vector<Step> makePlan(const Device &d, const std::array<bool, kGroups> &groups, int detail, const Timing &t)
 {
+    if (d.isDrum())
+        return makeDrumPlan(d, groups, detail, t);
     std::vector<Step> plan;
     const float hs = std::max(0.25f, t.holdScale);
     const float maxT = std::max(1.0f, t.maxTailS);
@@ -742,6 +898,20 @@ void Runner::beginStep(MidiSink &out, int offset)
             lastRaw[(size_t)r] = raw;
         }
     }
+    /* (drums: the voice's knobs, at their rest but those the step turns) */
+    if (s.voice >= 0 && s.voice < (int)dev.drums.size()) {
+        const auto &v = dev.drums[(size_t)s.voice];
+        for (int pi = 0; pi < (int)v.params.size(); ++pi) {
+            const Control &c = v.params[(size_t)pi].ctl;
+            if (!c.sendable())
+                continue;
+            float x = c.base;
+            for (auto &st : s.dsets)
+                if (st.role == pi)
+                    x = st.v;
+            controlMessages(c, channel, c.raw(x), msgs);
+        }
+    }
     for (auto &m : msgs)
         out.send(offset, m);
     midiSent += (int)msgs.size();
@@ -1207,6 +1377,63 @@ Analysis analyse(const std::vector<float> &x, double sr, const Take &t, const St
             break;
         }
     a.latencyMs = (float)(kon - on);
+    if (s.test >= T_DHIT) {
+        /* a hit: how long it rings (the peak to 20 dB below, and to 60 dB from the slope), the strongest partial just
+           after it and 80 ms later (a kick's pitch drop), how noisy it is (spectral flatness, the first 100 ms) */
+        int k20 = -1;
+        for (int k = kmax; k < nE; ++k)
+            if (env[(size_t)k] < emax - 20.0f) {
+                k20 = k;
+                break;
+            }
+        if (k20 > 0)
+            a.hitDecayMs = (float)(k20 - kmax);
+        a.hitDecay60Ms = t60(env, kmax, k20 > 0 ? std::min(nE, kmax + 3 * (k20 - kmax)) : nE, emax);
+        const int s0 = kon * hop + (int)(0.004 * sr);
+        auto segment = [&](int from, int len, int nfft) {
+            std::vector<std::complex<float>> b((size_t)nfft);
+            for (int i = 0; i < len && from + i < N; ++i)
+                b[(size_t)i] = {x[(size_t)(from + i)] * (0.5f - 0.5f * std::cos(2.0f * PI * (float)i / (float)(len - 1))), 0.0f};
+            fft(b);
+            std::vector<float> m((size_t)nfft / 2);
+            for (int i = 0; i < nfft / 2; ++i)
+                m[(size_t)i] = std::abs(b[(size_t)i]);
+            return m;
+        };
+        auto peakHz = [&](int from) -> float {
+            const int len = (int)(0.04 * sr), nfft = 16384;
+            if (from + len > N)
+                return 0.0f;
+            auto m = segment(from, len, nfft);
+            const int b0 = std::max(2, (int)(25.0 * nfft / sr)), b1 = std::min((int)m.size() - 2, (int)(5000.0 * nfft / sr));
+            int best = -1;
+            for (int b = b0; b <= b1; ++b)
+                if (best < 0 || m[(size_t)b] > m[(size_t)best])
+                    best = b;
+            if (best < 0 || m[(size_t)best] <= 0.0f)
+                return 0.0f;
+            const float l = m[(size_t)best - 1], c = m[(size_t)best], r = m[(size_t)best + 1];
+            const float den = l - 2.0f * c + r, off = std::fabs(den) > 1e-12f ? 0.5f * (l - r) / den : 0.0f;
+            return (float)(((double)best + off) * sr / nfft);
+        };
+        a.hitPitchHz = peakHz(s0);
+        if (kmax + 80 < k20 || k20 < 0)
+            a.hitEndPitchHz = peakHz(s0 + (int)(0.08 * sr));
+        {
+            const int len = std::min((int)(0.1 * sr), N - s0);
+            if (len > 256) {
+                auto m = segment(s0, len, 8192);
+                double lg = 0.0, ar = 0.0;
+                int cnt = 0;
+                for (int b = (int)(100.0 * 8192 / sr); b < std::min((int)m.size(), (int)(10000.0 * 8192 / sr)); ++b) {
+                    const double p = (double)m[(size_t)b] * m[(size_t)b] + 1e-20;
+                    lg += std::log(p), ar += p, ++cnt;
+                }
+                if (cnt > 0 && ar > 0.0)
+                    a.flatness = (float)(std::exp(lg / cnt) / (ar / cnt));
+            }
+        }
+    }
     /* the attack: 10 % to 90 % of the peak's amplitude (-20 dB, -0.9 dB) */
     int k10 = -1, k90 = -1;
     for (int k = kon; k <= kmax; ++k) {
@@ -1504,6 +1731,11 @@ float curveValue(const Analysis &a, int test)
     case T_DRIVE:
     case T_SWEEP: return a.centroidHz;
     case T_NOISE: return a.rmsDb;
+    case T_DHIT:
+    case T_DREP: return a.peakDb;
+    case T_DPITCH: return a.hitPitchHz;
+    case T_DDECAY: return a.hitDecay60Ms > 0.0f ? a.hitDecay60Ms : a.hitDecayMs * 3.0f;
+    case T_DTONE: return a.centroidHz;
     default: return 0.0f;
     }
 }
@@ -1524,6 +1756,9 @@ const char *curveUnit(int test)
     case T_AMP_R: return "ms";
     case T_DRIFT:
     case T_WAVE: return "cents";
+    case T_DPITCH:
+    case T_DTONE: return "Hz";
+    case T_DDECAY: return "ms";
     default: return "dB";
     }
 }
