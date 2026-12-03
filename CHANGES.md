@@ -4,6 +4,9 @@ The newest first. To release a new version: raise the number in VERSION and put 
 "## <the new number>". After the merge into main the release is made by itself (build.yml), the downloads are
 built into it, and the Discord post follows.
 
+## 1.3.1
+- Filter decay: each step holds its note for a fixed time (longer for longer settings, at most MAX TAIL) instead of "until settled": a slowly closing filter barely moves the level and was taken as settled at once, so long decays read as 2 ms.
+
 ## 1.3.0
 - MAP CHECK (above the map): before a run, C0PYC4T plays a clean rest note and each control at both ends, and tells you what doesn't reach the synth (no change heard), a noisy or wobbling rest note (a knob sent to the wrong number, an LFO left on), or a drum voice that stays silent - each with what to do (LEARN it, check the synth's MIDI settings).
 
