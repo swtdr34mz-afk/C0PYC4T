@@ -14,8 +14,8 @@ const char *testKey(int t)
 {
     static const char *n[] = {"noise_floor", "wave", "filter_reference", "filter", "noise_reference", "noise_filter", "sweep", "keytrack",
                               "filter_env_decay", "filter_env_attack", "amp_attack", "amp_decay", "amp_release", "lfo", "velocity", "drift", "drive",
-                              "drum_hit", "drum_repeat", "drum_pitch", "drum_decay", "drum_tone"};
-    return t >= 0 && t <= cc::T_DTONE ? n[t] : "?";
+                              "drum_hit", "drum_repeat", "drum_pitch", "drum_decay", "drum_tone", "map_check", "preset"};
+    return t >= 0 && t <= cc::T_PRESET ? n[t] : "?";
 }
 const char *detailName(int d)
 {
@@ -84,9 +84,9 @@ void Session::add(const cc::Take &meta, std::vector<float> l, std::vector<float>
         er += (double)t.r[(size_t)i] * t.r[(size_t)i];
     }
     const bool mono1 = same || er < el * 0.001 || el < er * 0.001;
-    const auto fname = juce::String(meta.step).paddedLeft('0', 3) + " " + safeName(juce::String(cc::groupName(s.group < 0 ? 0 : s.group, dev.isDrum()))).toLowerCase() +
-                       " - " + safeName(juce::String(s.name)).toLowerCase() + ".wav";
-    auto file = folder.getChildFile("wav").getChildFile(s.group < 0 ? juce::String("000 noise floor.wav") : fname);
+    const auto groupWord = s.test == cc::T_PRESET ? juce::String("preset") : juce::String(cc::groupName(s.group < 0 ? 0 : s.group, dev.isDrum()));
+    const auto fname = juce::String(meta.step).paddedLeft('0', 3) + " " + safeName(groupWord).toLowerCase() + " - " + safeName(juce::String(s.name)).toLowerCase() + ".wav";
+    auto file = folder.getChildFile("wav").getChildFile(s.test == cc::T_NOISE ? juce::String("000 noise floor.wav") : fname);
     file.deleteFile();
     {
         std::unique_ptr<juce::OutputStream> os(file.createOutputStream());
@@ -354,7 +354,7 @@ juce::var Session::toJson() const
         const auto &r = res[i];
         auto *x = new juce::DynamicObject();
         x->setProperty("index", (int)i);
-        x->setProperty("group", s.group < 0 ? juce::String("noise_floor") : juce::String(dev.isDrum() ? juce::String(cc::groupName(s.group, true)).toLowerCase() : juce::String(cc::groupKey(s.group))));
+        x->setProperty("group", s.test == cc::T_PRESET ? juce::String("presets") : s.group < 0 ? juce::String("noise_floor") : juce::String(dev.isDrum() ? juce::String(cc::groupName(s.group, true)).toLowerCase() : juce::String(cc::groupKey(s.group))));
         x->setProperty("test", testKey(s.test));
         x->setProperty("name", juce::String(s.name));
         x->setProperty("recorded", r.done);
@@ -365,6 +365,16 @@ juce::var Session::toJson() const
         x->setProperty("file", r.file);
         x->setProperty("note", s.note);
         x->setProperty("velocity", s.velocity);
+        if (s.test == cc::T_PRESET) {
+            x->setProperty("program", s.program);
+            if (s.bank >= 0)
+                x->setProperty("bank", s.bank);
+            juce::Array<juce::var> ns;
+            ns.add(s.note);
+            for (int c : s.chord)
+                ns.add(c);
+            x->setProperty("notes", ns);
+        }
         if (s.voice >= 0 && s.voice < (int)dev.drums.size()) {
             const auto &dv = dev.drums[(size_t)s.voice];
             x->setProperty("voice", juce::String(dv.name));
@@ -538,10 +548,35 @@ juce::String Session::reportHtml() const
     return h;
 }
 
+void Session::addDump(int program, std::vector<juce::uint8> data)
+{
+    const juce::ScopedLock sl(lock);
+    dumps.push_back({program, std::move(data)});
+}
+
+int Session::dumpCount() const
+{
+    const juce::ScopedLock sl(lock);
+    return (int)dumps.size();
+}
+
 juce::File Session::pack()
 {
     packing = true;
     folder.createDirectory();
+    {
+        /* the patches' SysEx (one file per program, its messages one after the other: as a librarian loads them) */
+        const juce::ScopedLock sl(lock);
+        if (!dumps.empty()) {
+            auto dir = folder.getChildFile("sysex");
+            dir.createDirectory();
+            std::map<int, juce::MemoryBlock> per;
+            for (auto &d : dumps)
+                per[d.first].append(d.second.data(), d.second.size());
+            for (auto &p : per)
+                dir.getChildFile((p.first < 0 ? juce::String("unknown") : "program " + juce::String(p.first).paddedLeft('0', 3)) + ".syx").replaceWithData(p.second.getData(), p.second.getSize());
+        }
+    }
     folder.getChildFile("profile.json").replaceWithText(juce::JSON::toString(toJson(), false));
     folder.getChildFile("report.html").replaceWithText(reportHtml());
     juce::String readme;
@@ -550,7 +585,9 @@ juce::File Session::pack()
            << "This folder is a measurement of a hardware synth, made with C0PYC4T (SWTD AUDIO):\n"
            << "  wav/          every recording, numbered as the test steps\n"
            << "  profile.json  the device, what every step set on the synth, and what was measured\n"
-           << "  report.html   the curves - open it in a browser\n\n"
+           << "  report.html   the curves - open it in a browser\n"
+           << (presets ? "  (PRESETS: the synth's own patches, each as single notes, two velocities and chords; sysex/ holds the patches' data, if the synth sent it)\n" : "")
+           << "\n"
            << "Send the ZIP next to this folder to swtdr34mz on the Discord (https://discord.gg/38wPnGZb7):\n"
            << "with it the plugins of this synth can be made closer to the real thing. Thank you!\n";
     folder.getChildFile("README.txt").replaceWithText(readme);

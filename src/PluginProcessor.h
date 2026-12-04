@@ -99,6 +99,14 @@ public:
     std::atomic<bool> mapping{false};
     juce::String mapReport;
     std::atomic<int> mapReportSerial{0}, mapBad{0};
+    /* PRESETS: the synth's own patches as they are (program after program: single notes, velocities, chords), and,
+       where the synth sends it, each patch's SysEx - to rebuild the factory sounds. first: the program number as sent
+       (0 = the bank's first), bank -1: none sent (the bank chosen on the synth), dump: cc::DumpKind */
+    juce::String presets(int first, int count, int bank, int dump, const juce::String &hex);
+    int presetFirst = 0, presetCount = 10, presetBank = -1, presetDump = cc::DUMP_NONE;
+    juce::String presetHex;
+    std::atomic<bool> presetMode{false};
+    std::atomic<int> dumpsGot{0};
     juce::File lastZip;
     juce::String takeMessage();          /* (a line for the bar, once) */
     int planSteps = 0;
@@ -152,6 +160,12 @@ private:
     bool checkMode = false, wasRunning = false, mapMode = false;
     std::vector<std::pair<cc::Step, cc::Analysis>> mapResults;
     void finishMapCheck();
+    /* (PRESETS) the SysEx that came in, and for which program (the MIDI thread fills it, the message thread empties it) */
+    juce::CriticalSection sysexLock;
+    std::vector<std::pair<int, std::vector<juce::uint8>>> sysexIn;
+    std::atomic<int> presetProg{-1};
+    int lastDumpStep = -1;
+    juce::String dumpRoute;
     juce::MidiBuffer out;
 
     /* LEARN's state: the NRPN being assembled per channel, what was seen (under a spin lock: two threads) */

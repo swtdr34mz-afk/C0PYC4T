@@ -100,7 +100,8 @@ const char *groupKey(int g);
 std::string groupNeeds(const Device &d, int g);
 
 enum Test { T_NOISE, T_WAVE, T_FREF, T_FILTER, T_FNOISE_REF, T_FNOISE, T_SWEEP, T_KEYTRACK, T_FENV_D, T_FENV_A, T_AMP_A, T_AMP_D, T_AMP_R, T_LFO, T_VELO, T_DRIFT, T_DRIVE,
-           T_DHIT, T_DREP, T_DPITCH, T_DDECAY, T_DTONE, T_MCHECK };   /* (drums: a hit at a velocity, a repeat, a knob as pitch / length / tone) */
+           T_DHIT, T_DREP, T_DPITCH, T_DDECAY, T_DTONE, T_MCHECK,
+           T_PRESET };   /* (drums: a hit at a velocity, a repeat, a knob as pitch / length / tone; PRESETS: a stored patch as it is) */
 enum Until { U_FIXED, U_PLATEAU, U_SILENCE };
 enum Detail { D_QUICK, D_NORMAL, D_FINE };
 
@@ -124,6 +125,12 @@ struct Step {
     std::vector<Set> dsets;       /* (drums: role = the voice's knob index) */
     bool manual = false;          /* a knob to be turned by hand first: waits for GO */
     std::string prompt;           /* (what to turn, by hand) */
+    /* (PRESETS) the synth's own patch, played as it is: no control is sent, only the program change */
+    bool keepPatch = false;
+    int program = -1, bank = -1;  /* program >= 0: a program change first (bank >= 0: CC 0 = 0 and CC 32 = bank before it) */
+    float settleS = -1.0f;        /* (>= 0: this step's own wait after its messages, e.g. a synth loading a patch) */
+    std::vector<int> chord;       /* more notes played with note (a chord) */
+    bool firstOfPreset = false;   /* (the patch's first step: the moment to ask for its SysEx dump) */
 };
 
 struct Timing {
@@ -283,4 +290,22 @@ struct MapCheckLine {
     std::string hint;   /* what to do */
 };
 std::vector<MapCheckLine> evaluateMapCheck(const Device &d, const std::vector<std::pair<Step, Analysis>> &results);
+
+/* PRESETS: the synth's stored patches as they are (to rebuild them): program after program, each played as low and
+ * middle single notes, two velocities and three chords, held and let ring. first: the first program (0-based, as
+ * sent), count: how many, bank: -1 none, else sent as CC 0 = 0, CC 32 = bank. */
+struct PresetTake {
+    const char *name;             /* "C2 LOW" */
+    std::vector<int> notes;       /* (the first is the step's note, the rest its chord) */
+    int velocity;
+};
+const std::vector<PresetTake> &presetTakes();
+std::vector<Step> makePresetPlan(int first, int count, int bank, const Timing &t);
+
+/* SysEx dump requests the synths answer with the loaded program's data (Sequential: its edit buffer; own hex: BB, PP
+ * filled in with the bank and program); none or a bad template: empty */
+enum DumpKind { DUMP_NONE, DUMP_REV2, DUMP_PROPHET6, DUMP_TRIGON6, DUMP_CUSTOM, kDumpKinds };
+const char *dumpName(int k);
+/* custom: a hex template with BB for the bank and PP for the program ("F0 01 2F 05 BB PP F7") */
+std::vector<uint8_t> dumpRequest(int kind, int bank, int program, const std::string &custom = {});
 } // namespace cc

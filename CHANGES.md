@@ -4,6 +4,11 @@ The newest first. To release a new version: raise the number in VERSION and put 
 "## <the new number>". After the merge into main the release is made by itself (build.yml), the downloads are
 built into it, and the Discord post follows.
 
+## Unreleased
+- PRESETS (next to LOAD): the synth's own patches as they are, to rebuild them: program after program (FIRST, HOW MANY, BANK on CC 32 or none), each as single notes from C1 to C4, soft and hard, and three chords, held and let ring (about 40 s a patch). Nothing on the synth is changed.
+- PRESETS with SysEx dump (Prophet Rev2, Prophet 6, Trigon-6 or your own request in hex): each patch's data comes into the package as sysex/program NNN.syx.
+- MIDI: a program change goes out as two bytes (JUCE sent three: a synth could read the extra byte as a second program change).
+
 ## 1.3.1
 - Filter decay: each step holds its note for a fixed time (longer for longer settings, at most MAX TAIL) instead of "until settled": a slowly closing filter barely moves the level and was taken as settled at once, so long decays read as 2 ms.
 
