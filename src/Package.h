@@ -65,6 +65,10 @@ public:
     std::atomic<bool> stopped{false}, packed{false}, packing{false};
     std::atomic<bool> clipped{false};
 
+    bool presets = false;         /* (a PRESETS run: the synth's own patches) */
+    /* (any thread) a SysEx message the synth sent while a program was loaded: written as sysex/program NNN.syx */
+    void addDump(int program, std::vector<juce::uint8> data);
+    int dumpCount() const;
     /* (the worker thread) one recording: analysed, written */
     void add(const cc::Take &meta, std::vector<float> l, std::vector<float> r);
     /* (the worker thread) profile.json, report.html, README.txt and the ZIP; returns the ZIP (or a missing file) */
@@ -81,6 +85,7 @@ private:
     mutable juce::CriticalSection lock;
     std::vector<StepResult> res;
     int ref = -1, noiseRef = -1;
+    std::vector<std::pair<int, std::vector<juce::uint8>>> dumps;
     std::atomic<int> last{-1};
     juce::var toJson() const;
     juce::String reportHtml() const;

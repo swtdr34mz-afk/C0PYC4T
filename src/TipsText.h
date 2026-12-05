@@ -16,6 +16,8 @@ static const swtd::TipText kTips[] = {
     { "NOTES", u8"What to set on the synth first (its global MIDI settings)." },
     { "SYNTH LOAD", u8"Another device, or a device file a friend sent you." },
     { "LOAD", u8"Another device, or a device file a friend sent you." },
+    { "SYNTH PRESETS", u8"The synth's own patches as they are: notes, velocities and chords, and their SysEx if the synth sends it." },
+    { "PRESETS", u8"The synth's own patches as they are: notes, velocities and chords, and their SysEx if the synth sends it." },
     { "SYNTH WAVE", u8"The oscillator's wave switch. Waves... in its menu names them." },
     { "WAVE", u8"The oscillator's wave switch. Waves... in its menu names them." },
     { "SYNTH NOISE", u8"The noise level (the filter is also measured on noise)." },

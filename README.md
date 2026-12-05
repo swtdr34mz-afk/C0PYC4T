@@ -60,6 +60,15 @@ LFO RATE and AMOUNT, DRIVE. Click a row to set how it is sent:
 The first step is always the **noise floor**: the input with the synth quiet. **HOLD** makes notes longer or shorter,
 **SETTLE** is the wait after each setting, **MAX TAIL** the longest it waits for a slow envelope.
 
+## PRESETS: the synth's own patches
+
+**PRESETS** (next to LOAD) plays the synth's stored patches as they are - nothing on the synth is changed: program
+after program (a program change, optionally a bank on CC 32), each as single notes (C1, C2, C3, C4), C3 soft and hard,
+and three chords (C major, A minor, a wide Cmaj7), held and let ring. About 40 seconds a patch: ten patches in under
+ten minutes. With **SysEx dump** set (Prophet Rev2, Prophet 6, Trigon-6, or your own request in hex: BB = bank,
+PP = program), C0PYC4T also asks the synth for each patch's data and puts it in `sysex/program NNN.syx` - best with
+SYNTH MIDI OUT and MIDI IN on ports (most DAWs drop SysEx). Leave BANK empty to use the bank chosen on the synth.
+
 ## The package
 
 ```

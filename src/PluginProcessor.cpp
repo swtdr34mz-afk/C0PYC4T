@@ -134,7 +134,7 @@ struct Sink : cc::MidiSink {
         if (direct)
             port.push(t0 + (double)off * msPer, m.d[0], m.d[1], m.d[2]);
         else
-            buf.addEvent(juce::MidiMessage(m.d[0], m.d[1], m.d[2]), off);
+            buf.addEvent(ccp::toMidi(m.d[0], m.d[1], m.d[2]), off);
     }
 };
 } // namespace
@@ -188,6 +188,16 @@ void CopycatProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::Midi
 /* ============================================================================ LEARN === */
 void CopycatProcessor::midiFromSynth(const juce::MidiMessage &m)
 {
+    if (m.isSysEx()) {
+        /* (PRESETS) a patch's data: kept for the program loaded now */
+        if (presetMode.load() && running()) {
+            const juce::ScopedLock sl(sysexLock);
+            if (sysexIn.size() < 512)
+                sysexIn.push_back({presetProg.load(), std::vector<juce::uint8>(m.getRawData(), m.getRawData() + m.getRawDataSize())});
+        }
+        midiIn++;
+        return;
+    }
     if (m.isNoteOn() && learnNoteVoice.load() >= 0) {
         learnedNote = m.getNoteNumber();
         midiIn++;
@@ -447,7 +457,7 @@ juce::String CopycatProcessor::start()
     const auto t = timing();
     const auto route = outPort.isEmpty() ? juce::String("DAW MIDI out") : "port " + outPort;
     session = std::make_shared<ccp::Session>(device, plan, t, (int)value("detail"), sr, channel.load(), label, route, JucePlugin_VersionString);
-    checkMode = false, mapMode = false;
+    checkMode = false, mapMode = false, presetMode = false;
     if (!runner.start(device, plan, channel.load(), t)) {
         session.reset();
         return "Could not start (the audio is not running?)";
@@ -465,6 +475,55 @@ void CopycatProcessor::stop()
         session->stopped = true;
 }
 
+juce::String CopycatProcessor::presets(int first, int count, int bank, int dump, const juce::String &hex)
+{
+    if (running())
+        return "Already running";
+    if (session != nullptr && session->pending.load() > 0)
+        return "Still writing the last recordings, a moment";
+    presetFirst = juce::jlimit(0, 127, first);
+    presetCount = juce::jlimit(1, 128, count);
+    presetBank = bank < 0 ? -1 : juce::jlimit(0, 127, bank);
+    presetDump = juce::jlimit(0, (int)cc::kDumpKinds - 1, dump);
+    presetHex = hex.trim();
+    if (presetDump == cc::DUMP_CUSTOM && cc::dumpRequest(presetDump, 0, 0, presetHex.toStdString()).empty())
+        return "PRESETS: the dump request is not valid hex (F0 ... F7, BB = bank, PP = program)";
+    if (outPort.isNotEmpty() && !portOut.isOpen() && !portOut.use(outPort))
+        return "The MIDI port " + outPort + " could not be opened (in use by the DAW?)";
+    const auto t = timing();
+    auto plan = cc::makePresetPlan(presetFirst, presetCount, presetBank, t);
+    const auto route = outPort.isEmpty() ? juce::String("DAW MIDI out") : "port " + outPort;
+    auto dev = device;
+    dev.name = "PRESETS";   /* (the device's controls are not used: the patches are played as they are) */
+    session = std::make_shared<ccp::Session>(dev, plan, t, (int)value("detail"), sr, channel.load(), label, route, JucePlugin_VersionString);
+    session->presets = true;
+    {
+        const juce::ScopedLock sl(sysexLock);
+        sysexIn.clear();
+    }
+    dumpsGot = 0;
+    lastDumpStep = -1;
+    presetProg = -1;
+    checkMode = false, mapMode = false;
+    presetMode = true;
+    if (!runner.start(dev, plan, channel.load(), t)) {
+        presetMode = false;
+        session.reset();
+        return "Could not start (the audio is not running?)";
+    }
+    wasRunning = true;
+    juce::String note;
+    if (presetDump != cc::DUMP_NONE) {
+        if (outPort.isEmpty())
+            note = ". The SysEx dump needs a MIDI port (SYNTH MIDI OUT): without it, sound only";
+        else if (inPort.isEmpty())
+            note = ". The patches' SysEx comes back through the DAW's MIDI in (if it lets SysEx through; best: a MIDI IN port)";
+    }
+    dumpRoute = outPort;
+    return "PRESETS: " + juce::String(presetCount) + " programs from " + juce::String(presetFirst) + ", about " + timeText(cc::estimateSeconds(plan, t)) +
+           ". Hands off the synth." + note;
+}
+
 juce::String CopycatProcessor::mapCheck()
 {
     if (running())
@@ -477,6 +536,7 @@ juce::String CopycatProcessor::mapCheck()
     mapResults.clear();
     checkMode = true;
     mapMode = true;
+    presetMode = false;
     mapping = true;
     if (!runner.start(device, plan, channel.load(), timing())) {
         mapping = false, mapMode = false;
@@ -534,6 +594,7 @@ juce::String CopycatProcessor::levelCheck()
         return "The MIDI port " + outPort + " could not be opened (in use by the DAW?)";
     checkMode = true;
     mapMode = false;
+    presetMode = false;
     checking = true;
     if (!runner.start(device, {s}, channel.load(), timing())) {
         checking = false;
@@ -553,6 +614,29 @@ juce::String CopycatProcessor::takeMessage()
 /* ============================================================================ message thread === */
 void CopycatProcessor::messageThreadWork()
 {
+    /* (PRESETS) each program's first step: ask the synth for the patch's SysEx; what came in goes to the package */
+    if (presetMode.load()) {
+        const int si = runner.stepIndex.load();
+        const auto &pl = runner.plan();
+        if (running() && si >= 0 && si < (int)pl.size() && si != lastDumpStep && pl[(size_t)si].firstOfPreset) {
+            lastDumpStep = si;
+            presetProg = pl[(size_t)si].program;
+            if (presetDump != cc::DUMP_NONE && dumpRoute.isNotEmpty()) {
+                const auto rq = cc::dumpRequest(presetDump, presetBank, pl[(size_t)si].program, presetHex.toStdString());
+                portOut.sendSysex(std::vector<juce::uint8>(rq.begin(), rq.end()));
+            }
+        }
+        std::vector<std::pair<int, std::vector<juce::uint8>>> got;
+        {
+            const juce::ScopedLock sl(sysexLock);
+            got.swap(sysexIn);
+        }
+        if (auto s = session)
+            for (auto &g : got) {
+                s->addDump(g.first, std::move(g.second));
+                dumpsGot++;
+            }
+    }
     /* the recordings: copied out of the runner (its slot free again at once), analysed and written on the worker */
     int k;
     while ((k = runner.fetch()) >= 0) {
@@ -626,6 +710,10 @@ void CopycatProcessor::messageThreadWork()
         if (s->packed.load() && s->zipFile != lastZip && s->zipFile.existsAsFile()) {
             lastZip = s->zipFile;
             message = (s->stopped.load() ? "Stopped. Package of the finished steps: " : "Done! Package ready: ") + lastZip.getFileName();
+            if (s->presets) {
+                message << "  (" << juce::String(s->dumpCount()) << " SysEx " << (s->dumpCount() == 1 ? "message" : "messages") << ")";
+                presetMode = false;
+            }
         }
     }
     finishLearn();
@@ -769,6 +857,11 @@ void CopycatProcessor::getStateInformation(juce::MemoryBlock &destData)
     s.setProperty("loaded", loadedJson, nullptr);
     s.setProperty("program", current, nullptr);
     s.setProperty("lastZip", lastZip.getFullPathName(), nullptr);
+    s.setProperty("presetFirst", presetFirst, nullptr);
+    s.setProperty("presetCount", presetCount, nullptr);
+    s.setProperty("presetBank", presetBank, nullptr);
+    s.setProperty("presetDump", presetDump, nullptr);
+    s.setProperty("presetHex", presetHex, nullptr);
     s.setProperty("uiScale", uiScaleSet ? (double)uiScale.load() : 0.0, nullptr);
     state.removeChild(state.getChildWithName("SYNTH"), nullptr);
     state.appendChild(s, nullptr);
@@ -792,6 +885,11 @@ void CopycatProcessor::setStateInformation(const void *data, int sizeInBytes)
         loadedJson = s.getProperty("loaded", loadedJson).toString();
         current = juce::jlimit(0, juce::jmax(0, (int)devices.size() - 1), (int)s.getProperty("program", current));
         lastZip = juce::File(s.getProperty("lastZip", "").toString());
+        presetFirst = juce::jlimit(0, 127, (int)s.getProperty("presetFirst", 0));
+        presetCount = juce::jlimit(1, 128, (int)s.getProperty("presetCount", 10));
+        presetBank = juce::jlimit(-1, 127, (int)s.getProperty("presetBank", -1));
+        presetDump = juce::jlimit(0, (int)cc::kDumpKinds - 1, (int)s.getProperty("presetDump", 0));
+        presetHex = s.getProperty("presetHex", "").toString();
         const double sc = s.getProperty("uiScale", 0.0);
         if (sc > 0.1) {
             uiScale = (float)sc;

@@ -65,6 +65,7 @@ public:
     void inMenu(juce::Component *target);
     void channelMenu(juce::Component *target);
     void rename();
+    void presetsDialog();
     void nrpnDialog(int role);
     void wavesDialog();
     void showPage(int page, int chart = -1);   /* the screen: 0 LIVE, 1 CURVES (and which chart), 2 STEPS */

@@ -16,6 +16,16 @@
 
 namespace ccp
 {
+/* a short message as JUCE takes it: two bytes for a program change or channel pressure, three for the rest (a third
+   byte after a program change would be read as a second one: running status) */
+inline juce::MidiMessage toMidi(juce::uint8 a, juce::uint8 b, juce::uint8 c)
+{
+    const int st = a & 0xF0;
+    if (st == 0xC0 || st == 0xD0)
+        return juce::MidiMessage(a, b);
+    return juce::MidiMessage(a, b, c);
+}
+
 class PortOut : private juce::Thread
 {
 public:
@@ -115,7 +125,7 @@ private:
                     if (m.ms > now + 0.3 && m.ms < now + 2000.0)
                         break;
                     if (out != nullptr)
-                        out->sendMessageNow(juce::MidiMessage(m.d[0], m.d[1], m.d[2]));
+                        out->sendMessageNow(toMidi(m.d[0], m.d[1], m.d[2]));
                 }
                 pending.erase(pending.begin(), pending.begin() + (std::ptrdiff_t)k);
             }

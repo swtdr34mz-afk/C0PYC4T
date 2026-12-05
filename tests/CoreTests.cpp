@@ -385,6 +385,62 @@ int main()
         check(kpEnd > 40.0f && kpEnd < kp * 0.8f, "drums: the kick's pitch drops", kpEnd);
         check(sFlat > kFlat * 5.0f, "drums: the snare is noisier than the kick", sFlat);
     }
+    /* PRESETS: program changes (with the bank), no controls, chords as several notes, every note let go */
+    {
+        Timing pt;
+        pt.holdScale = 0.2f, pt.maxTailS = 1.0f, pt.settleS = 0.05f;
+        auto plan = makePresetPlan(4, 3, 5, pt);
+        check(plan.size() == 1 + 3 * presetTakes().size(), "presets: the plan (floor, 3 programs x takes)", (double)plan.size());
+        int firsts = 0;
+        for (auto &st : plan)
+            firsts += st.firstOfPreset ? 1 : 0;
+        check(firsts == 3, "presets: one first step per program");
+        struct Count : MidiSink {
+            int pc = 0, bank32 = 0, other = 0, on = 0, off = 0, lastProg = -1;
+            void send(int, const Msg &m) override
+            {
+                const int st = m.d[0] & 0xF0;
+                if (st == 0xC0)
+                    ++pc, lastProg = m.d[1];
+                else if (st == 0xB0 && m.d[1] == 32 && m.d[2] == 5)
+                    ++bank32;
+                else if (st == 0xB0 && (m.d[1] == 0 || m.d[1] == 123))
+                    ;
+                else if (st == 0x90)
+                    ++on;
+                else if (st == 0x80)
+                    ++off;
+                else
+                    ++other;
+            }
+        } cnt;
+        Runner r;
+        r.prepare(48000.0, 20.0f);
+        Device rev2p = builtInDevices()[1];
+        check(r.start(rev2p, plan, 1, pt), "presets: runner starts");
+        std::vector<float> z(256, 0.0f);
+        int blocks = 0;
+        while (r.state.load() != Runner::DONE && blocks < 48000 * 60 * 10 / 256) {
+            const float *ch[1] = {z.data()};
+            r.process(ch, 1, 256, cnt);
+            int k;
+            while ((k = r.fetch()) >= 0)
+                r.release(k);
+            ++blocks;
+        }
+        check(r.state.load() == Runner::DONE, "presets: the run finishes");
+        check(cnt.pc == 3 * (int)presetTakes().size() && cnt.lastProg == 6, "presets: a program change each step, the last program 7", cnt.pc);
+        check(cnt.bank32 == cnt.pc, "presets: the bank before every program change");
+        check(cnt.other == 0, "presets: the patch is left alone (no controls sent)", cnt.other);
+        check(cnt.on == cnt.off && cnt.on > (int)(3 * presetTakes().size()), "presets: chords: every note on has its note off", cnt.on);
+    }
+    {
+        auto rq = dumpRequest(DUMP_PROPHET6, 5, 3);
+        check(rq.size() == 5 && rq[2] == 0x2D && rq[3] == 0x06, "dump request: Prophet 6 (edit buffer)");
+        auto c = dumpRequest(DUMP_CUSTOM, 2, 9, "f0 3e 13 bb pp f7");
+        check(c.size() == 6 && c[1] == 0x3E && c[3] == 2 && c[4] == 9, "dump request: own hex with BB / PP");
+        check(dumpRequest(DUMP_CUSTOM, 0, 0, "F0 zz F7").empty() && dumpRequest(DUMP_CUSTOM, 0, 0, "01 02").empty(), "dump request: bad hex refused");
+    }
     std::printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
     return fails ? 1 : 0;
 }

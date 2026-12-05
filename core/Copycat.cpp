@@ -793,7 +793,7 @@ double estimateSeconds(const std::vector<Step> &plan, const Timing &t)
 {
     double s = 0.0;
     for (auto &st : plan) {
-        s += t.settleS + t.preS + t.gapS;
+        s += (st.settleS >= 0.0f ? st.settleS : t.settleS) + t.preS + t.gapS;
         s += st.holdUntil == U_FIXED ? st.holdS : std::min(st.holdS, 3.0f);
         s += st.tailUntil == U_FIXED ? st.tailS : std::min(st.tailS, 2.5f);
         if (st.manual)
@@ -877,6 +877,21 @@ void Runner::beginStep(MidiSink &out, int offset)
 {
     const Step &s = steps[(size_t)cur];
     msgs.clear();
+    if (s.keepPatch) {
+        /* (PRESETS) the synth's own patch: its program, nothing else */
+        const uint8_t ch = (uint8_t)((channel - 1) & 15);
+        if (s.program >= 0) {
+            if (s.bank >= 0) {
+                msgs.push_back(Msg{{(uint8_t)(0xB0 | ch), 0, 0}});
+                msgs.push_back(Msg{{(uint8_t)(0xB0 | ch), 32, (uint8_t)std::clamp(s.bank, 0, 127)}});
+            }
+            msgs.push_back(Msg{{(uint8_t)(0xC0 | ch), (uint8_t)std::clamp(s.program, 0, 127), 0}});
+        }
+        for (auto &m : msgs)
+            out.send(offset, m);
+        midiSent += (int)msgs.size();
+        return;
+    }
     /* the fixed settings: at the start, and now and then again (a synth that was touched in between) */
     if (cur == 0 || cur % 25 == 0)
         for (auto &f : dev.fixed)
@@ -955,6 +970,10 @@ void Runner::process(const float *const *in, int nch, int n, MidiSink &out)
         if (s.note >= 0) {
             Msg m{{(uint8_t)(0x80 | ((channel - 1) & 15)), (uint8_t)s.note, 0}};
             out.send(off, m);
+            for (int c : s.chord) {
+                m.d[1] = (uint8_t)std::clamp(c, 0, 127);
+                out.send(off, m);
+            }
         }
     };
     if (stopReq.exchange(false)) {
@@ -998,7 +1017,7 @@ void Runner::process(const float *const *in, int nch, int n, MidiSink &out)
             beginStep(out, i);
             phase = P_SETTLE;
             phasePos = 0;
-            phaseLen = (int64_t)(tim.settleS * sr);
+            phaseLen = (int64_t)((steps[(size_t)cur].settleS >= 0.0f ? steps[(size_t)cur].settleS : tim.settleS) * sr);
         }
         if (phase == P_END)
             return;
@@ -1080,6 +1099,10 @@ void Runner::process(const float *const *in, int nch, int n, MidiSink &out)
                     if (s.note >= 0) {
                         out.send(i, Msg{{(uint8_t)(0x90 | ((channel - 1) & 15)), (uint8_t)s.note, (uint8_t)std::clamp(s.velocity, 1, 127)}});
                         ++midiSent;
+                        for (int c : s.chord) {
+                            out.send(i, Msg{{(uint8_t)(0x90 | ((channel - 1) & 15)), (uint8_t)std::clamp(c, 0, 127), (uint8_t)std::clamp(s.velocity, 1, 127)}});
+                            ++midiSent;
+                        }
                     }
                     t.noteOn = recPos;
                     phase = P_HOLD;
@@ -1946,5 +1969,106 @@ std::vector<MapCheckLine> evaluateMapCheck(const Device &d, const std::vector<st
                 if (l.what == roleName(r) && l.status != 0)
                     l.hint = "Fix CUTOFF first (this one is checked with the filter partly closed), then MAP CHECK again";
     return out;
+}
+/* ============================================================================================ PRESETS === */
+const std::vector<PresetTake> &presetTakes()
+{
+    /* low and middle single notes, the middle one soft and hard (does the patch follow velocity?), three chords */
+    static const std::vector<PresetTake> t{
+        {"C1 LOW", {24}, 100},
+        {"C2 LOW", {36}, 100},
+        {"C3 MID", {48}, 100},
+        {"C4 MID", {60}, 100},
+        {"C3 SOFT", {48}, 40},
+        {"C3 HARD", {48}, 127},
+        {"C MAJOR", {48, 52, 55, 60}, 100},
+        {"A MINOR", {45, 52, 57, 60, 64}, 100},
+        {"CMAJ7 WIDE", {36, 43, 52, 59}, 100},
+    };
+    return t;
+}
+
+std::vector<Step> makePresetPlan(int first, int count, int bank, const Timing &t)
+{
+    std::vector<Step> plan;
+    Step nf;   /* the noise floor first (the patch as it is: no note) */
+    nf.test = T_NOISE, nf.group = -1, nf.name = "NOISE FLOOR", nf.note = -1, nf.keepPatch = true;
+    nf.holdS = 0.5f, nf.tailS = 0.0f;
+    plan.push_back(nf);
+    const float hold = std::clamp(2.5f * t.holdScale, 0.5f, 20.0f);
+    const float tail = std::max(1.0f, t.maxTailS);
+    for (int p = 0; p < std::max(0, count); ++p) {
+        const int prog = std::clamp(first + p, 0, 127);
+        bool firstStep = true;
+        for (auto &k : presetTakes()) {
+            Step s;
+            s.test = T_PRESET, s.group = -1, s.keepPatch = true;
+            s.program = prog, s.bank = bank;
+            s.note = k.notes.front();
+            s.chord.assign(k.notes.begin() + 1, k.notes.end());
+            s.velocity = k.velocity;
+            s.holdS = hold, s.holdUntil = U_FIXED;
+            s.tailS = tail, s.tailUntil = U_SILENCE;
+            s.settleS = firstStep ? std::max(1.0f, t.settleS) : t.settleS;   /* (a synth loads its patch: a second) */
+            s.firstOfPreset = firstStep;
+            s.x = (float)prog;
+            char num[8];
+            std::snprintf(num, sizeof num, "%03d", prog);
+            s.name = std::string("PROGRAM ") + num + " " + k.name;
+            plan.push_back(s);
+            firstStep = false;
+        }
+        if (first + p >= 127)
+            break;
+    }
+    return plan;
+}
+
+const char *dumpName(int k)
+{
+    static const char *n[kDumpKinds] = {"NO DUMP", "PROPHET REV2", "PROPHET 6", "TRIGON-6", "OWN (HEX)"};
+    return k >= 0 && k < kDumpKinds ? n[k] : "?";
+}
+
+std::vector<uint8_t> dumpRequest(int kind, int bank, int program, const std::string &custom)
+{
+    const uint8_t b = (uint8_t)std::clamp(bank < 0 ? 0 : bank, 0, 127), p = (uint8_t)std::clamp(program, 0, 127);
+    /* (Sequential: F0 01 <model> 06 F7, "request the edit buffer": the program just loaded, whatever its bank) */
+    switch (kind) {
+    case DUMP_REV2: return {0xF0, 0x01, 0x2F, 0x06, 0xF7};
+    case DUMP_PROPHET6: return {0xF0, 0x01, 0x2D, 0x06, 0xF7};
+    case DUMP_TRIGON6: return {0xF0, 0x01, 0x33, 0x06, 0xF7};
+    case DUMP_CUSTOM: {
+        std::vector<uint8_t> out;
+        std::string tok;
+        bool bad = false;
+        auto flush = [&] {
+            if (tok.empty())
+                return;
+            for (auto &c : tok)
+                c = (char)std::toupper((unsigned char)c);
+            if (tok == "BB")
+                out.push_back(b);
+            else if (tok == "PP")
+                out.push_back(p);
+            else if (tok.size() <= 2 && tok.find_first_not_of("0123456789ABCDEF") == std::string::npos)
+                out.push_back((uint8_t)std::stoi(tok, nullptr, 16));
+            else
+                bad = true;
+            tok.clear();
+        };
+        for (char c : custom) {
+            if (std::isspace((unsigned char)c) || c == ',')
+                flush();
+            else
+                tok += c;
+        }
+        flush();
+        if (bad || out.size() < 3 || out.front() != 0xF0 || out.back() != 0xF7)
+            return {};
+        return out;
+    }
+    default: return {};
+    }
 }
 } // namespace cc

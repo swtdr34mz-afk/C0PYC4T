@@ -975,7 +975,7 @@ void Panel::build()
         return juce::jmax(0.0f, 1.0f - (float)(now - t) / 150.0f);
     };
     leds.push_back(inLed);
-    auto *notes = add<Btn>(116.0f, 126.0f, 76.0f, 24.0f, next());
+    auto *notes = add<Btn>(108.0f, 126.0f, 76.0f, 24.0f, next());
     notes->legend = "NOTES";
     notes->onDown = [this] {
         screen->page = Screen::LIVE;
@@ -984,7 +984,7 @@ void Panel::build()
     };
     labels[notes] = "NOTES";
     buttons.push_back(notes);
-    auto *saveB = add<Btn>(222.0f, 126.0f, 76.0f, 24.0f, next());
+    auto *saveB = add<Btn>(200.0f, 126.0f, 76.0f, 24.0f, next());
     saveB->legend = "LOAD";
     saveB->onDown = [this, saveB] {
         juce::PopupMenu m;
@@ -1010,6 +1010,20 @@ void Panel::build()
     };
     labels[saveB] = "LOAD";
     buttons.push_back(saveB);
+    /* PRESETS: the synth's own patches, as they are (to rebuild them) */
+    auto *pr = add<Btn>(292.0f, 126.0f, 76.0f, 24.0f, next());
+    pr->legend = "PRESETS";
+    pr->ledColour = col::CYAN;
+    pr->lit = [this] { return proc.presetMode.load() && proc.running() ? ((juce::Time::getMillisecondCounter() / 220) % 2 ? 1.0f : 0.35f) : 0.0f; };
+    pr->enabled = [this] { return !proc.running() || proc.presetMode.load(); };
+    pr->onDown = [this] {
+        if (proc.presetMode.load() && proc.running())
+            proc.stop();
+        else
+            presetsDialog();
+    };
+    labels[pr] = "PRESETS";
+    buttons.push_back(pr);
 
     auto *mc = add<Btn>(428.0f, 171.0f, 66.0f, 20.0f, next());
     mc->legend = "MAP CHECK";
@@ -1383,6 +1397,41 @@ void Panel::roleMenu(int r, juce::Component *target)
             cl.base = (float)(res - 300);
         if (res > 0)
             proc.deviceChanged();
+    });
+}
+
+void Panel::presetsDialog()
+{
+    dialog = std::make_unique<juce::AlertWindow>("PRESETS",
+                                                 "The synth's own patches, as they are: each one as low and middle notes, soft and hard, and three chords "
+                                                 "(about 40 s a patch). Nothing on the synth is changed.\n"
+                                                 "BANK empty: choose the bank on the synth first. With a SysEx dump C0PYC4T also asks for each patch's data "
+                                                 "(needs SYNTH MIDI OUT and MIDI IN on ports).",
+                                                 juce::MessageBoxIconType::NoIcon);
+    dialog->addTextEditor("first", juce::String(proc.presetFirst), "First program (0 = the bank's first):");
+    dialog->addTextEditor("count", juce::String(proc.presetCount), "How many:");
+    dialog->addTextEditor("bank", proc.presetBank < 0 ? juce::String() : juce::String(proc.presetBank), "Bank (CC 32, empty: none):");
+    juce::StringArray kinds;
+    for (int k = 0; k < cc::kDumpKinds; ++k)
+        kinds.add(cc::dumpName(k));
+    dialog->addComboBox("dump", kinds, "SysEx dump:");
+    if (auto *cb = dialog->getComboBoxComponent("dump"))
+        cb->setSelectedItemIndex(proc.presetDump, juce::dontSendNotification);
+    dialog->addTextEditor("hex", proc.presetHex, "OWN (HEX): request, BB = bank, PP = program:");
+    dialog->addButton("START", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    ccdlg::show(*this, *dialog, [this](int res) {
+        if (res != 1 || dialog == nullptr)
+            return;
+        auto numOr = [this](const char *id, int dflt) {
+            const auto t = dialog->getTextEditorContents(id).trim();
+            return t.isNotEmpty() && t.containsOnly("0123456789") ? t.getIntValue() : dflt;
+        };
+        const int first = numOr("first", 0), count = numOr("count", 10), bank = numOr("bank", -1);
+        auto *cb = dialog->getComboBoxComponent("dump");
+        const int dump = cb != nullptr ? juce::jmax(0, cb->getSelectedItemIndex()) : 0;
+        if (say)
+            say(proc.presets(first, count, bank, dump, dialog->getTextEditorContents("hex")));
     });
 }
 
