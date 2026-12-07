@@ -175,6 +175,84 @@ std::vector<Device> builtInDevices()
         v.push_back(d);
     }
     {
+        /* the Sequential Prophet-6 as NRPN (Operation Manual, NRPN table). LFO initial amount 0..255 (0 = none), its
+         * destination osc 1 freq; the filter env amount 0..254 (127 = none); the LPF key amount 0..2 (off, half, full) */
+        Device d;
+        d.name = "SEQUENTIAL PROPHET 6";
+        d.notes = "On the Prophet-6: GLOBALS > MIDI Param Rcv: NRPN, and its MIDI channel. Start from a basic program. "
+                  "The waves by hand (osc 1 shape). MAP CHECK first.";
+        d.ctl[R_NOISE] = nrpn(32, 127, 0.0f);
+        d.ctl[R_CUTOFF] = nrpn(45, 164, 1.0f);
+        d.ctl[R_RESO] = nrpn(46, 255, 0.0f);
+        d.ctl[R_KEYTRACK] = nrpn(47, 2, 0.0f);
+        d.ctl[R_DRIVE] = nrpn(64, 127, 0.0f);
+        d.ctl[R_FENV_AMT] = nrpn(77, 254, 0.5f, true);
+        d.ctl[R_FENV_A] = nrpn(78, 127, 0.0f);
+        d.ctl[R_FENV_D] = nrpn(79, 127, 0.3f);
+        d.ctl[R_FENV_S] = nrpn(80, 127, 0.0f);
+        d.ctl[R_FENV_R] = nrpn(81, 127, 0.1f);
+        d.ctl[R_AMP_A] = nrpn(67, 127, 0.0f);
+        d.ctl[R_AMP_D] = nrpn(68, 127, 0.3f);
+        d.ctl[R_AMP_S] = nrpn(69, 127, 1.0f);
+        d.ctl[R_AMP_R] = nrpn(70, 127, 0.1f);
+        d.ctl[R_LFO_RATE] = nrpn(88, 254, 0.5f);
+        d.ctl[R_LFO_AMT] = nrpn(89, 255, 0.0f);
+        d.fixed = {{K_NRPN, 2, 127, "OSC 1 LEVEL: FULL"},     {K_NRPN, 7, 0, "OSC 2 LEVEL: 0"},        {K_NRPN, 27, 0, "SUB: 0"},
+                   {K_NRPN, 49, 0, "HIGH-PASS: OPEN"},       {K_NRPN, 48, 0, "LPF VELOCITY: OFF"},    {K_NRPN, 71, 0, "VCA VELOCITY: OFF"},
+                   {K_NRPN, 66, 127, "VCA ENV AMOUNT: FULL"}, {K_NRPN, 90, 0, "LFO SHAPE: FIRST"},     {K_NRPN, 91, 0, "LFO SYNC: OFF"},
+                   {K_NRPN, 93, 1, "LFO > FREQ 1: ON"},      {K_NRPN, 94, 0, "LFO > FREQ 2: OFF"},    {K_NRPN, 95, 0, "LFO > PW: OFF"},
+                   {K_NRPN, 96, 0, "LFO > AMP: OFF"},        {K_NRPN, 97, 0, "LFO > LPF: OFF"},       {K_NRPN, 98, 0, "LFO > HPF: OFF"},
+                   {K_NRPN, 29, 0, "GLIDE: OFF"},            {K_NRPN, 156, 0, "UNISON: OFF"},         {K_NRPN, 135, 0, "FX: OFF"},
+                   {K_NRPN, 33, 0, "SLOP: 0"},               {K_NRPN, 143, 127, "POLYMOD FENV: NONE"}, {K_NRPN, 144, 127, "POLYMOD OSC 2: NONE"}};
+        v.push_back(d);
+    }
+    {
+        /* the Alesis Andromeda A6: its parameters as NRPN, number = parent * 128 + child (the A6 SysEx spec's
+         * parameter chart). Env 2 = filter, env 3 = amp. Not tried on an A6 yet: MAP CHECK tells, LEARN fixes */
+        Device d;
+        d.name = "ALESIS ANDROMEDA A6";
+        d.notes = "On the A6: GLOBAL > MIDI: NRPN receive on, and its MIDI channel. Start from an init program: osc 1 only, "
+                  "filter 2 open, effects off. LFO 1 to osc 1 pitch and its depth by hand. Not tried on an A6 yet: MAP CHECK "
+                  "first, then LEARN ALL (turn each knob) for what it flags.";
+        auto a6 = [](int parent, int child, float base) { return nrpn(parent * 128 + child, 16383, base); };
+        d.ctl[R_NOISE] = a6(17, 7, 0.0f);
+        d.ctl[R_CUTOFF] = a6(18, 0, 1.0f);
+        d.ctl[R_RESO] = a6(18, 1, 0.0f);
+        d.ctl[R_KEYTRACK] = a6(18, 2, 0.0f);
+        d.ctl[R_FENV_AMT] = a6(18, 3, 0.0f);
+        d.ctl[R_FENV_A] = a6(22, 1, 0.0f);
+        d.ctl[R_FENV_D] = a6(22, 2, 0.3f);
+        d.ctl[R_FENV_S] = a6(22, 8, 0.0f);
+        d.ctl[R_FENV_R] = a6(22, 4, 0.1f);
+        d.ctl[R_AMP_A] = a6(23, 1, 0.0f);
+        d.ctl[R_AMP_D] = a6(23, 2, 0.3f);
+        d.ctl[R_AMP_S] = a6(23, 8, 1.0f);
+        d.ctl[R_AMP_R] = a6(23, 4, 0.1f);
+        d.ctl[R_LFO_RATE] = a6(8, 10, 0.5f);
+        d.ctl[R_LFO_AMT].kind = K_MANUAL;
+        d.fixed = {{K_NRPN, 17 * 128 + 0, 16383, "OSC 1 LEVEL: FULL"}, {K_NRPN, 17 * 128 + 1, 0, "OSC 2 LEVEL: 0"}};
+        v.push_back(d);
+    }
+    {
+        /* the Moog Matriarch: its knobs take no MIDI (only notes, bend, mod wheel, aftertouch), so BY HAND; the LFO
+         * depth through the mod wheel (CC 1 drives the modulation section) */
+        Device d;
+        d.name = "MOOG MATRIARCH";
+        d.notes = "The Matriarch's knobs take no MIDI: C0PYC4T says which knob to turn, then GO. Set it up: osc 1 saw, "
+                  "osc 2-4 off in the mixer, noise 0, delay mix 0, paraphony mono (Globals), filters low-pass. "
+                  "Modulation: triangle, pitch amount about halfway; C0PYC4T moves the mod wheel.";
+        for (int r : {R_CUTOFF, R_RESO, R_KEYTRACK, R_FENV_AMT, R_FENV_A, R_FENV_D, R_FENV_S, R_FENV_R, R_AMP_A, R_AMP_D, R_AMP_S,
+                      R_AMP_R, R_LFO_RATE}) {
+            d.ctl[(size_t)r].kind = K_MANUAL;
+            d.ctl[(size_t)r].base = 0.5f;
+        }
+        d.ctl[R_CUTOFF].base = 1.0f;
+        d.ctl[R_RESO].base = d.ctl[R_KEYTRACK].base = d.ctl[R_FENV_AMT].base = d.ctl[R_FENV_A].base = d.ctl[R_AMP_A].base = 0.0f;
+        d.ctl[R_AMP_S].base = 1.0f;
+        d.ctl[R_LFO_AMT] = ccCtl(1, 0.0f);
+        v.push_back(d);
+    }
+    {
         /* drum machines whose knobs take no MIDI: their notes; the knobs BY HAND (C0PYC4T says where to turn, then GO) */
         auto hand = [](const char *name) {
             DrumParam p;
