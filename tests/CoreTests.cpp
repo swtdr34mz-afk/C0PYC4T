@@ -142,6 +142,21 @@ int main()
         if (g != G_DRIVE)
             check(groupNeeds(rev2, g).empty(), (std::string("Rev2 can run ") + groupName(g)).c_str());
     check(!groupNeeds(rev2, G_DRIVE).empty(), "Rev2 has no DRIVE: that group is left out");
+    for (const char *nm : {"SEQUENTIAL PROPHET 6", "ALESIS ANDROMEDA A6", "MOOG MATRIARCH"}) {
+        const Device *dv = nullptr;
+        for (auto &x : devs)
+            if (x.name == nm)
+                dv = &x;
+        bool ok = dv != nullptr;
+        for (int g : {G_FILTER, G_FENV, G_AMP, G_LFO})
+            ok = ok && groupNeeds(*dv, g).empty();
+        for (auto &c : dv ? dv->ctl : rev2.ctl)
+            ok = ok && (!c.sendable() || (c.number < 16384 && c.hi > 0));
+        const auto p = dv ? makePlan(*dv, all, D_QUICK, tm) : std::vector<Step>{};
+        if (dv)
+            std::printf("      %s: %zu quick steps, about %.1f min\n", nm, p.size(), estimateSeconds(p, tm) / 60.0);
+        check(ok && p.size() > 5, (std::string(nm) + ": filter, envelopes, LFO can run").c_str());
+    }
     for (int dt = 0; dt < 3; ++dt) {
         auto p = makePlan(rev2, all, dt, tm);
         std::printf("      detail %d: %zu steps, about %.1f min\n", dt, p.size(), estimateSeconds(p, tm) / 60.0);
