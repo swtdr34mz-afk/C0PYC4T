@@ -5,6 +5,9 @@ The newest first. To release a new version: raise the number in VERSION and put 
 built into it, and the Discord post follows.
 
 ## Unreleased
+
+<!-- no-announce -->
+- Mac installer: the VST3 now goes into /Library/Audio/Plug-Ins/VST3/SWTDR34MZ (same as P0RT4L); an older copy right in VST3 is removed, so the DAW does not list it twice.
 - PRESETS (next to LOAD): the synth's own patches as they are, to rebuild them: program after program (FIRST, HOW MANY, BANK on CC 32 or none), each as single notes from C1 to C4, soft and hard, and three chords, held and let ring (about 40 s a patch). Nothing on the synth is changed.
 - PRESETS with SysEx dump (Prophet Rev2, Prophet 6, Trigon-6 or your own request in hex): each patch's data comes into the package as sysex/program NNN.syx.
 - MIDI: a program change goes out as two bytes (JUCE sent three: a synth could read the extra byte as a second program change).
