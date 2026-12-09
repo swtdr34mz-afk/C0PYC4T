@@ -283,6 +283,59 @@ std::vector<Device> builtInDevices()
         v.push_back(d);
     }
     {
+        /* the Waldorf M as CC (its manual's "MIDI CC Messages Support" table). No CC for an LFO to pitch: that depth
+         * by hand on OSC 1's MOD page. The VCF env amount taken as bipolar (64 = none) */
+        Device d;
+        d.name = "WALDORF M";
+        d.notes = "On the M: MIDI menu > CC Controls Receive: on, and its MIDI channel (USB or DIN). Start from an init sound: "
+                  "VCF and VCA velocity 0, effects off. OSC 1 > MOD 1: source LFO 1, its amount by hand. The waves by hand. "
+                  "MAP CHECK first.";
+        d.ctl[R_NOISE] = ccCtl(48, 0.0f);
+        d.ctl[R_CUTOFF] = ccCtl(50, 1.0f);
+        d.ctl[R_RESO] = ccCtl(56, 0.0f);
+        d.ctl[R_KEYTRACK] = ccCtl(51, 0.0f);
+        d.ctl[R_FENV_AMT] = ccCtl(52, 0.5f);
+        d.ctl[R_FENV_AMT].bipolar = true;
+        d.ctl[R_FENV_A] = ccCtl(14, 0.0f);
+        d.ctl[R_FENV_D] = ccCtl(15, 0.3f);
+        d.ctl[R_FENV_S] = ccCtl(16, 0.0f);
+        d.ctl[R_FENV_R] = ccCtl(17, 0.1f);
+        d.ctl[R_AMP_A] = ccCtl(18, 0.0f);
+        d.ctl[R_AMP_D] = ccCtl(19, 0.3f);
+        d.ctl[R_AMP_S] = ccCtl(20, 1.0f);
+        d.ctl[R_AMP_R] = ccCtl(21, 0.1f);
+        d.ctl[R_LFO_RATE] = ccCtl(24, 0.5f);
+        d.ctl[R_LFO_AMT].kind = K_MANUAL;
+        d.fixed = {{K_CC, 45, 127, "OSC 1 LEVEL: FULL"}, {K_CC, 46, 0, "OSC 2 LEVEL: 0"}, {K_CC, 65, 0, "GLIDE: OFF"},
+                   {K_CC, 58, 127, "VCA ENV AMOUNT: FULL"}};
+        v.push_back(d);
+    }
+    {
+        /* the Dreadbox Artemis as CC (its manual's MIDI CC list). CC 12-15 = the envelope (filter / FM), 73/9/11/72 the
+         * VCA envelope; key tracking only OFF / MID / HIGH, so not swept. The CCs span 0..127 for the panel's 0..100 */
+        Device d;
+        d.name = "DREADBOX ARTEMIS";
+        d.notes = "On the Artemis: MENU > GLOBAL PARAMETERS > CC IN: on, and its MIDI channel (USB or DIN). The VCA button off "
+                  "(two envelopes). Start from an init preset: effects off, SUB / NOISE at 0. The waves by hand (VCO morph). "
+                  "MAP CHECK first.";
+        d.ctl[R_CUTOFF] = ccCtl(75, 1.0f);
+        d.ctl[R_RESO] = ccCtl(71, 0.0f);
+        d.ctl[R_FENV_AMT] = ccCtl(6, 0.0f);
+        d.ctl[R_FENV_A] = ccCtl(12, 0.0f);
+        d.ctl[R_FENV_D] = ccCtl(13, 0.3f);
+        d.ctl[R_FENV_S] = ccCtl(14, 0.0f);
+        d.ctl[R_FENV_R] = ccCtl(15, 0.1f);
+        d.ctl[R_AMP_A] = ccCtl(73, 0.0f);
+        d.ctl[R_AMP_D] = ccCtl(9, 0.3f);
+        d.ctl[R_AMP_S] = ccCtl(11, 1.0f);
+        d.ctl[R_AMP_R] = ccCtl(72, 0.1f);
+        d.ctl[R_LFO_RATE] = ccCtl(23, 0.5f);
+        d.ctl[R_LFO_AMT] = ccCtl(19, 0.0f);
+        d.fixed = {{K_CC, 8, 0, "VCO MIX: VCO 1"}, {K_CC, 20, 0, "LFO 1 > VCF: 0"}, {K_CC, 18, 0, "LFO 1 > VCO 1 & 2"},
+                   {K_CC, 5, 0, "GLIDE: 0"},       {K_CC, 82, 0, "KEY TRACK: OFF"}};
+        v.push_back(d);
+    }
+    {
         /* drum machines whose knobs take no MIDI: their notes; the knobs BY HAND (C0PYC4T says where to turn, then GO) */
         auto hand = [](const char *name) {
             DrumParam p;
