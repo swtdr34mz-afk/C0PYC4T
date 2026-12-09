@@ -8,6 +8,12 @@ built into it, and the Discord post follows.
 
 <!-- no-announce -->
 - Mac installer: the VST3 now goes into /Library/Audio/Plug-Ins/VST3/SWTDR34MZ (same as P0RT4L); an older copy right in VST3 is removed, so the DAW does not list it twice.
+
+## 1.4.1
+- New built-in synth: MOOG SUB 37 (CC, from its manual's CC table; USB or DIN).
+
+## 1.4.0
+- New built-in synths: SEQUENTIAL PROPHET 6 (NRPN), ALESIS ANDROMEDA A6 (NRPN, not tried on an A6 yet: MAP CHECK first) and MOOG MATRIARCH (its knobs take no MIDI: by hand, the LFO depth through the mod wheel).
 - PRESETS (next to LOAD): the synth's own patches as they are, to rebuild them: program after program (FIRST, HOW MANY, BANK on CC 32 or none), each as single notes from C1 to C4, soft and hard, and three chords, held and let ring (about 40 s a patch). Nothing on the synth is changed.
 - PRESETS with SysEx dump (Prophet Rev2, Prophet 6, Trigon-6 or your own request in hex): each patch's data comes into the package as sysex/program NNN.syx.
 - MIDI: a program change goes out as two bytes (JUCE sent three: a synth could read the extra byte as a second program change).
