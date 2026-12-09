@@ -253,6 +253,36 @@ std::vector<Device> builtInDevices()
         v.push_back(d);
     }
     {
+        /* the Moog Subsequent 37 as CC (its manual's CC table, the 7-bit MSBs). The filter EG amount is bipolar (64 = none);
+         * Mod 1's depths follow the mod wheel, so the wheel goes full up and its pitch amount (CC 4) is the LFO depth */
+        Device d;
+        d.name = "MOOG SUB 37";
+        d.notes = "On the Sub 37 (USB or DIN): MIDI > IN PORTS: USB or BOTH, and its MIDI channel. Start from an init preset. "
+                  "The waves by hand (osc 1 wave). MAP CHECK first.";
+        d.ctl[R_NOISE] = ccCtl(117, 0.0f);
+        d.ctl[R_CUTOFF] = ccCtl(19, 1.0f);
+        d.ctl[R_RESO] = ccCtl(21, 0.0f);
+        d.ctl[R_KEYTRACK] = ccCtl(22, 0.0f);
+        d.ctl[R_DRIVE] = ccCtl(18, 0.0f);
+        d.ctl[R_FENV_AMT] = ccCtl(27, 0.5f);
+        d.ctl[R_FENV_AMT].bipolar = true;
+        d.ctl[R_FENV_A] = ccCtl(23, 0.0f);
+        d.ctl[R_FENV_D] = ccCtl(24, 0.3f);
+        d.ctl[R_FENV_S] = ccCtl(25, 0.0f);
+        d.ctl[R_FENV_R] = ccCtl(26, 0.1f);
+        d.ctl[R_AMP_A] = ccCtl(28, 0.0f);
+        d.ctl[R_AMP_D] = ccCtl(29, 0.3f);
+        d.ctl[R_AMP_S] = ccCtl(30, 1.0f);
+        d.ctl[R_AMP_R] = ccCtl(31, 0.1f);
+        d.ctl[R_LFO_RATE] = ccCtl(3, 0.5f);
+        d.ctl[R_LFO_AMT] = ccCtl(4, 0.0f);
+        d.fixed = {{K_CC, 114, 127, "OSC 1 LEVEL: FULL"}, {K_CC, 116, 0, "OSC 2 LEVEL: 0"},   {K_CC, 115, 0, "SUB: 0"},
+                   {K_CC, 118, 0, "FEEDBACK: 0"},         {K_CC, 109, 96, "FILTER: -24 DB"},  {K_CC, 86, 0, "FILTER EG VELOCITY: 0"},
+                   {K_CC, 87, 0, "AMP EG VELOCITY: 0"},   {K_CC, 65, 0, "GLIDE: OFF"},        {K_CC, 71, 0, "MOD 1 SOURCE: TRIANGLE LFO"},
+                   {K_CC, 1, 127, "MOD WHEEL: FULL (MOD 1 DEPTH)"}};
+        v.push_back(d);
+    }
+    {
         /* drum machines whose knobs take no MIDI: their notes; the knobs BY HAND (C0PYC4T says where to turn, then GO) */
         auto hand = [](const char *name) {
             DrumParam p;
