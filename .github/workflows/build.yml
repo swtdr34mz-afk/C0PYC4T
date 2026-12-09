@@ -1,4 +1,4 @@
-# Builds C0PYC4T on every push and pull request: the engine's tests, then Windows (VST3), the Mac (VST3, AU,
+# Builds C0PYC4T on every push and pull request: the engine's tests, then Windows (VST3, standalone), the Mac (VST3, AU,
 # standalone app; Apple Silicon and Intel in one) and Linux (VST3, LV2, standalone), each checked by pluginval
 # (Windows, Linux) or auval (Mac).
 #
@@ -174,10 +174,11 @@ jobs:
           a="build/Copycat_artefacts/Release"
           mkdir -p dist
           if [ "${{ runner.os }}" = "Windows" ]; then
-            # (the VST3 only: no standalone .exe, which Windows Defender likes to flag)
-            o="C0PYC4T-$V-Windows-VST3"
+            # the VST3 and, as an exception for this tool, the standalone .exe (to measure without a DAW; Windows
+            # may ask "unknown publisher" at the first start). One zip, so P0RT4L installs both
+            o="C0PYC4T-$V-Windows"
             mkdir -p "$o"
-            cp -R "$a/VST3/C0PYC4T.vst3" "$o/"
+            cp -R "$a/VST3/C0PYC4T.vst3" "$a/Standalone/C0PYC4T.exe" "$o/"
             cp README.md CHANGES.md "$o/"
             7z a "dist/$o.zip" "$o" > /dev/null
           elif [ "${{ runner.os }}" = "macOS" ]; then
