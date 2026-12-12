@@ -336,6 +336,39 @@ std::vector<Device> builtInDevices()
         v.push_back(d);
     }
     {
+        /* the DSI Poly Evolver as CC (its manual's "Received Controller Messages"). No CC for the LFOs: program 128
+         * (the basic program) routes the mod wheel to LFO 1 amount and LFO 1 to the osc pitch, so the wheel is the
+         * LFO depth and the LFO rate is by hand. The filter env amount is bipolar (-99..+99, 64 = none) */
+        Device d;
+        d.name = "DSI POLY EVOLVER";
+        d.notes = "On the Poly Evolver: GLOBAL > MIDI Controller enable: on, and its MIDI channel. Load program 128 (the "
+                  "basic program: mod wheel to LFO 1 amount, LFO 1 to the osc pitch). Sequencer off. The waves and the LFO 1 "
+                  "rate by hand. MAP CHECK first.";
+        d.ctl[R_NOISE] = ccCtl(62, 0.0f);
+        d.ctl[R_CUTOFF] = ccCtl(52, 1.0f);
+        d.ctl[R_RESO] = ccCtl(53, 0.0f);
+        d.ctl[R_KEYTRACK] = ccCtl(61, 0.0f);
+        d.ctl[R_DRIVE] = ccCtl(12, 0.0f);
+        d.ctl[R_FENV_AMT] = ccCtl(54, 0.5f);
+        d.ctl[R_FENV_AMT].bipolar = true;
+        d.ctl[R_FENV_A] = ccCtl(55, 0.0f);
+        d.ctl[R_FENV_D] = ccCtl(56, 0.3f);
+        d.ctl[R_FENV_S] = ccCtl(57, 0.0f);
+        d.ctl[R_FENV_R] = ccCtl(58, 0.1f);
+        d.ctl[R_AMP_A] = ccCtl(75, 0.0f);
+        d.ctl[R_AMP_D] = ccCtl(76, 0.3f);
+        d.ctl[R_AMP_S] = ccCtl(77, 1.0f);
+        d.ctl[R_AMP_R] = ccCtl(78, 0.1f);
+        d.ctl[R_LFO_RATE].kind = K_MANUAL;
+        d.ctl[R_LFO_RATE].base = 0.5f;
+        d.ctl[R_LFO_AMT] = ccCtl(1, 0.0f);
+        d.fixed = {{K_CC, 24, 127, "OSC 1 LEVEL: FULL"}, {K_CC, 25, 0, "OSC 2 LEVEL: 0"},      {K_CC, 26, 0, "OSC 3 LEVEL: 0"},
+                   {K_CC, 27, 0, "OSC 4 LEVEL: 0"},      {K_CC, 59, 0, "FILTER AUDIO MOD: 0"}, {K_CC, 40, 0, "FM 4>3: 0"},
+                   {K_CC, 42, 0, "RM 4>3: 0"},           {K_CC, 86, 0, "FEEDBACK: 0"},         {K_CC, 105, 0, "DELAY 1: 0"},
+                   {K_CC, 106, 0, "DELAY 2: 0"},         {K_CC, 107, 0, "DELAY 3: 0"}};
+        v.push_back(d);
+    }
+    {
         /* drum machines whose knobs take no MIDI: their notes; the knobs BY HAND (C0PYC4T says where to turn, then GO) */
         auto hand = [](const char *name) {
             DrumParam p;
