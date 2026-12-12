@@ -142,7 +142,7 @@ int main()
         if (g != G_DRIVE)
             check(groupNeeds(rev2, g).empty(), (std::string("Rev2 can run ") + groupName(g)).c_str());
     check(!groupNeeds(rev2, G_DRIVE).empty(), "Rev2 has no DRIVE: that group is left out");
-    for (const char *nm : {"SEQUENTIAL PROPHET 6", "ALESIS ANDROMEDA A6", "MOOG MATRIARCH", "MOOG SUB 37", "WALDORF M", "DREADBOX ARTEMIS"}) {
+    for (const char *nm : {"SEQUENTIAL PROPHET 6", "ALESIS ANDROMEDA A6", "MOOG MATRIARCH", "MOOG SUB 37", "WALDORF M", "DREADBOX ARTEMIS", "DSI POLY EVOLVER"}) {
         const Device *dv = nullptr;
         for (auto &x : devs)
             if (x.name == nm)

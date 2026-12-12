@@ -4,6 +4,9 @@ The newest first. To release a new version: raise the number in VERSION and put 
 "## <the new number>". After the merge into main the release is made by itself (build.yml), the downloads are
 built into it, and the Discord post follows.
 
+## 1.4.4
+- New built-in synth: DSI POLY EVOLVER (CC, from its manual's received controller list; LFO depth through the mod wheel as in program 128).
+
 ## 1.4.3
 - Windows: the download now holds the standalone C0PYC4T.exe next to the VST3, to measure a synth without a DAW. At the first start Windows may say "unknown publisher": More info, then Run anyway.
 
