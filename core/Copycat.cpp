@@ -259,7 +259,7 @@ std::vector<Device> builtInDevices()
         Device d;
         d.name = "MOOG SUB 37";
         d.notes = "Sub 37 and Subsequent 37 (same CCs). On the synth (USB or DIN): MIDI > IN PORTS: USB or BOTH, and its MIDI channel. Start from an init preset. "
-                  "The waves by hand (osc 1 wave). MAP CHECK first.";
+                  "The waves by hand (osc 1 wave). Leave the mod wheel down: C0PYC4T sets it. MAP CHECK first.";
         d.ctl[R_NOISE] = ccCtl(117, 0.0f);
         d.ctl[R_CUTOFF] = ccCtl(19, 1.0f);
         d.ctl[R_RESO] = ccCtl(21, 0.0f);
@@ -276,13 +276,15 @@ std::vector<Device> builtInDevices()
         d.ctl[R_AMP_S] = ccCtl(30, 1.0f);
         d.ctl[R_AMP_R] = ccCtl(31, 0.1f);
         d.ctl[R_LFO_RATE] = ccCtl(3, 0.5f);
-        d.ctl[R_LFO_AMT] = ccCtl(4, 0.0f);
+        /* the LFO's depth by the mod wheel (it scales MOD 1): wheel down = no LFO at all, in every other test.
+         * MOD 1 > PITCH stays full; only the LFO test turns the wheel up */
+        d.ctl[R_LFO_AMT] = ccCtl(1, 0.0f);
         d.fixed = {{K_CC, 114, 127, "OSC 1 LEVEL: FULL"}, {K_CC, 116, 0, "OSC 2 LEVEL: 0"},   {K_CC, 115, 0, "SUB: 0"},
                    {K_CC, 118, 0, "FEEDBACK: 0"},         {K_CC, 109, 96, "FILTER: -24 DB"},  {K_CC, 86, 0, "FILTER EG VELOCITY: 0"},
                    {K_CC, 87, 0, "AMP EG VELOCITY: 0"},   {K_CC, 65, 0, "GLIDE: OFF"},        {K_CC, 71, 0, "MOD 1 SOURCE: TRIANGLE LFO"},
                    {K_CC, 11, 0, "MOD 1 > FILTER: 0"},    {K_CC, 20, 0, "MOD 1 PGM AMOUNT: 0"},
                    {K_CC, 15, 0, "MOD 2 > PITCH: 0"},     {K_CC, 16, 0, "MOD 2 > FILTER: 0"},
-                   {K_CC, 1, 127, "MOD WHEEL: FULL (MOD 1 DEPTH)"}};
+                   {K_CC, 4, 127, "MOD 1 > PITCH: FULL (THE WHEEL SETS THE DEPTH)"}};
         v.push_back(d);
     }
     {

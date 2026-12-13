@@ -9,6 +9,10 @@ built into it, and the Discord post follows.
 - The level target is now -18 to -6 dB (24 bit has room to spare); if it is too low, turn the synth's own volume all the way up before adding input gain.
 - Fixed: the ZIP was always named after the synth chosen at the start (e.g. "MY PROPHET REV2") even when another synth was recorded. The name now follows the chosen synth, unless you renamed it.
 
+## 1.5.1
+
+- Sub 37 / Subsequent 37: no LFO wobble any more in the level check and the other tests. The mod wheel stays down and only the LFO test turns it up.
+
 ## 1.5.0
 - Fixed: old hover-tip texts could stay on screen over the panel after the tip faded out (Windows, e.g. Studio One) until the window was resized. <!-- no-announce -->
 
