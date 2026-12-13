@@ -93,6 +93,7 @@ public:
     bool waiting() const { return runner.state.load() == cc::Runner::WAIT_GO; }
     juce::String levelCheck();
     std::atomic<bool> checking{false};
+    float checkFloor = -120.0f;          /* (the level check's noise floor) */
     juce::String checkResult;            /* (the level check's answer, once) */
     /* MAP CHECK: does every control reach the synth? (its report: shown by the panel when mapReportSerial moves) */
     juce::String mapCheck();

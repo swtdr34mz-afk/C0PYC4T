@@ -590,13 +590,17 @@ juce::String CopycatProcessor::levelCheck()
         s.tailS = 1.5f;
     }
     s.name = "LEVEL CHECK";
+    cc::Step nf;   /* first a moment of silence: the synth's noise floor (screen whine, hum, hiss) */
+    nf.test = cc::T_NOISE, nf.group = -1, nf.name = "NOISE FLOOR", nf.note = -1, nf.keepPatch = true;
+    nf.holdS = 1.0f, nf.tailS = 0.0f;
+    checkFloor = -120.0f;
     if (outPort.isNotEmpty() && !portOut.isOpen() && !portOut.use(outPort))
         return "The MIDI port " + outPort + " could not be opened (in use by the DAW?)";
     checkMode = true;
     mapMode = false;
     presetMode = false;
     checking = true;
-    if (!runner.start(device, {s}, channel.load(), timing())) {
+    if (!runner.start(device, {nf, s}, channel.load(), timing())) {
         checking = false;
         return "Could not start (the audio is not running?)";
     }
@@ -661,17 +665,31 @@ void CopycatProcessor::messageThreadWork()
             meta.l = std::move(l);
             meta.r = std::move(r);
             const auto &st = runner.plan()[(size_t)juce::jmax(0, meta.step)];
+            if (st.test == cc::T_NOISE) {
+                checkFloor = cc::analyse(cc::monoOf(meta), sr, meta, st, -90.0f).rmsDb;
+                message = "LEVEL CHECK: one note...";
+                continue;
+            }
             auto a = cc::analyse(cc::monoOf(meta), sr, meta, st, -90.0f);
             const int pk = (int)std::lround(a.peakDb);
             if (a.silent)
                 checkResult = "LEVEL CHECK: nothing heard. Is the synth's audio on this track's input, and its MIDI on channel " + juce::String(channel.load()) +
                               (outPort.isEmpty() ? " (through the DAW's MIDI out)?" : " (" + outPort + ")?");
             else if (a.peakDb > -1.0f)
-                checkResult = "LEVEL CHECK: " + juce::String(pk) + " dB - too loud, it clips. Turn the input gain down (best: -12 to -6 dB)";
-            else if (a.peakDb < -20.0f)
-                checkResult = "LEVEL CHECK: " + juce::String(pk) + " dB - quiet. Turn the input gain up (best: -12 to -6 dB)";
+                checkResult = "LEVEL CHECK: " + juce::String(pk) + " dB - too loud, it clips. Turn the input gain down (best: -18 to -6 dB)";
+            else if (a.peakDb < -24.0f)
+                checkResult = "LEVEL CHECK: " + juce::String(pk) + " dB - quiet. First the synth's own volume all the way up, then the input gain (best: -18 to -6 dB)";
             else
                 checkResult = "LEVEL CHECK: " + juce::String(pk) + " dB" + (device.isDrum() ? juce::String() : ", " + juce::String(a.f0, 1) + " Hz") + " - good";
+            /* the noise floor against the note: fine from 50 dB below, a hint from 40 */
+            if (!a.silent && checkFloor > -119.0f) {
+                const int fl = (int)std::lround(checkFloor), gap = (int)std::lround(a.peakDb - checkFloor);
+                checkResult << ". Noise floor " << fl << " dB (" << gap << " dB below the note)";
+                if (gap < 40)
+                    checkResult << " - noisy: synth volume all the way up, less input gain; check cables and hum. Fine to record: C0PYC4T takes the noise into account";
+                else
+                    checkResult << " - fine";
+            }
             if (!a.silent && std::fabs(a.cents) > 60.0f)
                 checkResult << ". The note is " << juce::String((int)std::lround(a.cents)) << " cents off: is the synth transposed?";
             message = checkResult;
@@ -775,6 +793,9 @@ void CopycatProcessor::setCurrentProgram(int i)
 {
     if (i < 0 || i >= (int)devices.size() || running())
         return;
+    /* the name on the tape (and the ZIP's name) follows the synth, unless it was renamed by hand */
+    if (label.isEmpty() || label.startsWith("MY "))
+        label = "MY " + juce::String(devices[(size_t)i].name);
     current = i;
     device = devices[(size_t)i];
     loadedJson = juce::JSON::toString(ccp::deviceToVar(device), true);

@@ -87,7 +87,7 @@ static int selftest()
         Rig rig(p);
         /* LEVEL CHECK: one note, a good level */
         check(p.levelCheck().startsWith("LEVEL CHECK"), "level check starts");
-        for (int i = 0; i < 48000 * 3 / 256 && (p.running() || p.checking.load()); ++i) {
+        for (int i = 0; i < 48000 * 6 / 256 && (p.running() || p.checking.load()); ++i) {   /* (a second of noise floor first, then the note) */
             rig.block();
             if (i % 8 == 0)
                 p.messageThreadWork();
