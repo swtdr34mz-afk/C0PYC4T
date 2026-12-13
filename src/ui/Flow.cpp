@@ -2,16 +2,21 @@
  * Copyright (C) 2026 swtdr34mz (C0PYC4T · SWTD AUDIO) */
 #include "Flow.h"
 #include "../Package.h"
+#include "Glass.h"
 
 namespace cui
 {
+using namespace glass;
 namespace
 {
-const juce::Colour CY(0xff00d4ff), PU(0xffc04dff), YEL(0xffffd84a), RED(0xffff5a4a), TXT(0xffe9eef0), DIMT(0xff8a929c), CARD(0xff16181e);
 
 constexpr float X_L = 40.0f, W_L = 400.0f, X_R = 470.0f, W_R = 1090.0f, Y_TOP = 124.0f, H_BOX = 786.0f;
 const char *STEP_NAME[5] = {"SETUP", "LEVEL", "MAP CHECK", "RECORD", "SEND"};
 
+} // namespace
+
+namespace glass
+{
 /* the dot matrix (5 x 7) of HERZRASEN's EDIT view */
 const char *glyph(juce::juce_wchar ch)
 {
@@ -65,8 +70,7 @@ const char *glyph(juce::juce_wchar ch)
     }
 }
 
-void dotText(juce::Graphics &g, const juce::String &t, juce::Rectangle<float> r, float h, juce::Colour col,
-             juce::Justification j = juce::Justification::centred, bool on = true)
+void dotText(juce::Graphics &g, const juce::String &t, juce::Rectangle<float> r, float h, juce::Colour col, juce::Justification j, bool on)
 {
     const float px = juce::jmax(0.9f, h / 8.2f);
     float w = (float)t.length() * 6.0f * px - px, sx = 1.0f;
@@ -107,7 +111,7 @@ void glowStroke(juce::Graphics &g, const juce::Path &p, juce::Colour col, float 
 }
 
 /* a section's frame: its title in a gap of the top line */
-void frame(juce::Graphics &g, juce::Rectangle<float> r, const juce::String &title, juce::Colour col, float th = 14.0f)
+void frame(juce::Graphics &g, juce::Rectangle<float> r, const juce::String &title, juce::Colour col, float th)
 {
     const float px = juce::jmax(0.9f, th / 8.2f), tw = (float)title.length() * 6.0f * px - px;
     const float gx0 = r.getX() + 18.0f, gx1 = gx0 + tw + 14.0f, cr = 6.0f;
@@ -147,6 +151,24 @@ void button(juce::Graphics &g, juce::Rectangle<float> r, const juce::String &lab
     dotText(g, label, r.reduced(14.0f, 0.0f), th, primary ? col.brighter(0.35f) : col, juce::Justification::centred, true);
 }
 
+void background(juce::Graphics &g, float W, float H)
+{
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff17191c), W * 0.5f, H * 0.45f, juce::Colour(0xff0a0b0d), 0.0f, 0.0f, true));
+    g.fillAll();
+    juce::Path sheen;
+    sheen.startNewSubPath(1050.0f, 0.0f);
+    sheen.lineTo(1130.0f, 0.0f);
+    sheen.lineTo(900.0f, H);
+    sheen.lineTo(820.0f, H);
+    sheen.closeSubPath();
+    g.setColour(juce::Colours::white.withAlpha(0.018f));
+    g.fillPath(sheen);
+}
+} // namespace glass
+
+namespace
+{
+using namespace glass;
 void bodyText(juce::Graphics &g, const juce::String &t, juce::Rectangle<float> r, float size, juce::Colour c, int lines = 6)
 {
     g.setColour(c);
@@ -337,18 +359,7 @@ void Flow::mouseDown(const juce::MouseEvent &e)
 void Flow::paint(juce::Graphics &g)
 {
     const float W = (float)Panel::W, H = (float)Panel::H;
-    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff17191c), W * 0.5f, H * 0.45f, juce::Colour(0xff0a0b0d), 0.0f, 0.0f, true));
-    g.fillAll();
-    {
-        juce::Path sheen;
-        sheen.startNewSubPath(1050.0f, 0.0f);
-        sheen.lineTo(1130.0f, 0.0f);
-        sheen.lineTo(900.0f, H);
-        sheen.lineTo(820.0f, H);
-        sheen.closeSubPath();
-        g.setColour(juce::Colours::white.withAlpha(0.018f));
-        g.fillPath(sheen);
-    }
+    background(g, W, H);
     const auto mouse = getMouseXYRelative().toFloat();
     const auto hov = isMouseOver(true) ? at(mouse) : Where{};
     const bool run = proc.running();
