@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 swtdr34mz (C0PYC4T · SWTD AUDIO) */
-/* C0PYC4T's panel, 1600 x 940 units, drawn as a real rack unit (Render.h): a steel front powder coated in deep oxblood,
- * cream print, brushed aluminium rack ears; amber displays behind smoked glass. Like a piece of test gear from a lab.
- * The static parts (the coat, the print, grime, fingerprints, dust) are one picture, made again only when the size
- * changes; knobs, switches, buttons, LEDs, displays and the big screen are their own components above it.
+/* C0PYC4T's expert panel, 1600 x 940 units, in the dark glass of the SWTD tools (Glass.h, like the simple view): lit
+ * section frames with dot-matrix titles, light print, cyan displays and controls. The static parts (frames, print) are
+ * one picture, made again only when the size changes; knobs, switches, buttons, LEDs, displays and the big screen are their own components above it.
  *
  *  - SYNTH (left): the synth's name (masking tape), where its MIDI goes and comes from, its channel; the MAP: for
  *    every control C0PYC4T moves, how it is sent (CC, NRPN, by hand, not at all), where it rests between tests, LEARN.
@@ -33,8 +32,9 @@ juce::Font lcdFont(float size);
 
 namespace col
 {
-const juce::Colour PRINT(0xffeee2c8), PRINT_SOFT(0xffc4b59c), AMBER(0xffffb24a), AMBER_DIM(0xff3a2410), RED(0xffff4a2a), GREEN(0xff86e08a),
-    COAT(0xff3a1311), INK(0xff191612), CYAN(0xff57d0c7);
+/* the dark glass of the SWTD tools (Glass.h): light print, cyan displays, purple for "by hand / waiting" */
+const juce::Colour PRINT(0xffe9eef0), PRINT_SOFT(0xff8a929c), AMBER(0xff00d4ff), AMBER_DIM(0xff0a2a33), RED(0xffff5a4a), GREEN(0xff86e08a),
+    COAT(0xff121418), INK(0xff0a0b0d), CYAN(0xffc04dff);
 juce::Colour series(int i);
 } // namespace col
 

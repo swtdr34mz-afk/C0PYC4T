@@ -55,6 +55,7 @@ public:
     cui::Flow &getFlow() { return flow; }
     szoom::Driver &getZoom() { return *zoom; }
     swtd::Tips &getTips() { return tips; }
+    void setView(bool expert);
 
 private:
     CopycatProcessor &proc;
@@ -63,7 +64,6 @@ private:
     juce::Component holder;
     cui::Panel panel;
     cui::Flow flow{proc, panel};
-    void setView(bool expert);
     std::unique_ptr<szoom::Driver> zoom;
     swtd::Tips tips{this, "c0pyc4t", kTips};
     bool sized = false;

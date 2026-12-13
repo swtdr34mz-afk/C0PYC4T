@@ -394,6 +394,8 @@ int main(int argc, char **argv)
     ed->setSize(cui::Panel::W, cui::Panel::H + cui::Bar::H);
     auto &pn = dynamic_cast<CopycatEditor *>(ed.get())->getPanel();
     pn.poll();
+    if (std::getenv("EXPERT") != nullptr)   /* (the expert view) */
+        dynamic_cast<CopycatEditor *>(ed.get())->setView(true);
     if (auto *fs = std::getenv("FLOWSTEP"))   /* (the simple view at a step) */
         dynamic_cast<CopycatEditor *>(ed.get())->getFlow().showStep(std::atoi(fs));
     auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, scale);
