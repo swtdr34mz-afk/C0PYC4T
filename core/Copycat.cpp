@@ -2116,6 +2116,17 @@ std::vector<MapCheckLine> evaluateMapCheck(const Device &d, const std::vector<st
         if (a.modCents < 300.0f && b.modCents < 300.0f)                 /* (past that: no pitch to follow, noise) */
             dd = std::max(dd, std::fabs(a.modCents - b.modCents) / 10.0f);
         dd = std::max(dd, std::fabs(a.flatness - b.flatness) / 0.1f);
+        /* the LFO's speed: LFO RATE changes how fast it wobbles, not how much (both notes wobble, at different rates;
+           one too slow to show a cycle in the note counts as a change against a clear one) */
+        {
+            const bool wa = a.modCents >= 4.0f || a.modDb >= 0.75f, wb = b.modCents >= 4.0f || b.modDb >= 0.75f;
+            if (wa || wb) {
+                if (a.modHz > 0.0f && b.modHz > 0.0f)
+                    dd = std::max(dd, std::fabs(std::log2(a.modHz / b.modHz)) / 0.5f);
+                else if (std::max(a.modHz, b.modHz) >= 1.0f)
+                    dd = std::max(dd, 1.0f);
+            }
+        }
         float top = -200.0f;
         for (int k = 0; k < kBands; ++k)
             top = std::max(top, std::max(a.bands[(size_t)k], b.bands[(size_t)k]));
