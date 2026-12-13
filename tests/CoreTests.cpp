@@ -332,6 +332,13 @@ int main()
             if (l.what == "REST NOTE" && l.status == 1)
                 wobble = true;
         check(wobble, "map check: an LFO left on at rest is found");
+        Device deadRate = rev2;
+        deadRate.ctl[R_LFO_RATE].number = 99;   /* (nothing there: the LFO's speed never changes) */
+        bool rateFlagged = false;
+        for (auto &l : mc(deadRate))
+            if (l.what == "LFO RATE" && l.status == 1)
+                rateFlagged = true;
+        check(rateFlagged, "map check: a dead LFO RATE is found (its speed is compared, not only its depth)");
     }
     /* ---- a drum machine: hits, a knob, the repeat */
     {
