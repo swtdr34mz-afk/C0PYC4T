@@ -72,6 +72,7 @@ set(C0PYC4T_SOURCES
     src/PluginEditor.cpp
     src/Package.cpp
     src/ui/Panel.cpp
+    src/ui/Flow.cpp
     src/ui/Render.cpp
     core/Copycat.cpp
     swtd-remote/SwtdRemote.cpp)

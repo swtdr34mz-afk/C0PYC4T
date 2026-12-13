@@ -9,7 +9,7 @@
 #include "SectionZoom.h"
 #include "SwtdHelp.h"
 #include "TipsText.h"
-#include "ui/Panel.h"
+#include "ui/Flow.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 
 namespace cui
@@ -24,14 +24,16 @@ public:
     void mouseMove(const juce::MouseEvent &) override { repaint(); }
     void mouseExit(const juce::MouseEvent &) override { repaint(); }
     std::function<void(float)> onSize;
+    std::function<void()> onView;
+    std::function<bool()> expert;
+    void deviceMenu();
     void say(const juce::String &s);
     swtd::HelpButton help{"c0pyc4t"};
 
 private:
-    enum { B_PREV, B_NEXT, B_DEVICE, B_SAVE, B_SMALLER, B_BIGGER, NB };
+    enum { B_PREV, B_NEXT, B_DEVICE, B_SAVE, B_VIEW, B_SMALLER, B_BIGGER, NB };
     juce::Rectangle<float> box(int b) const;
     void timerCallback() override;
-    void deviceMenu();
     void saveDialog();
     CopycatProcessor &proc;
     juce::String shown, msg;
@@ -50,6 +52,7 @@ public:
     void paint(juce::Graphics &g) override { g.fillAll(juce::Colour(0xff110908)); }
     void resized() override;
     cui::Panel &getPanel() { return panel; }
+    cui::Flow &getFlow() { return flow; }
     szoom::Driver &getZoom() { return *zoom; }
     swtd::Tips &getTips() { return tips; }
 
@@ -59,6 +62,8 @@ private:
     cui::Bar bar{proc};
     juce::Component holder;
     cui::Panel panel;
+    cui::Flow flow{proc, panel};
+    void setView(bool expert);
     std::unique_ptr<szoom::Driver> zoom;
     swtd::Tips tips{this, "c0pyc4t", kTips};
     bool sized = false;

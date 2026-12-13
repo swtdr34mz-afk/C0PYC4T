@@ -857,6 +857,7 @@ void CopycatProcessor::getStateInformation(juce::MemoryBlock &destData)
     s.setProperty("loaded", loadedJson, nullptr);
     s.setProperty("program", current, nullptr);
     s.setProperty("lastZip", lastZip.getFullPathName(), nullptr);
+    s.setProperty("expertView", expertView, nullptr);
     s.setProperty("presetFirst", presetFirst, nullptr);
     s.setProperty("presetCount", presetCount, nullptr);
     s.setProperty("presetBank", presetBank, nullptr);
@@ -885,6 +886,7 @@ void CopycatProcessor::setStateInformation(const void *data, int sizeInBytes)
         loadedJson = s.getProperty("loaded", loadedJson).toString();
         current = juce::jlimit(0, juce::jmax(0, (int)devices.size() - 1), (int)s.getProperty("program", current));
         lastZip = juce::File(s.getProperty("lastZip", "").toString());
+        expertView = (bool)s.getProperty("expertView", false);
         presetFirst = juce::jlimit(0, 127, (int)s.getProperty("presetFirst", 0));
         presetCount = juce::jlimit(1, 128, (int)s.getProperty("presetCount", 10));
         presetBank = juce::jlimit(-1, 127, (int)s.getProperty("presetBank", -1));

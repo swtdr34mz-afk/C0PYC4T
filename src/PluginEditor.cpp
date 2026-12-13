@@ -20,7 +20,7 @@ Bar::Bar(CopycatProcessor &p) : proc(p)
 
 juce::Rectangle<float> Bar::box(int b) const
 {
-    static const float X[NB][2] = {{14, 40}, {60, 40}, {110, 360}, {480, 80}, {1494, 44}, {1546, 44}};
+    static const float X[NB][2] = {{14, 40}, {60, 40}, {110, 360}, {480, 80}, {1350, 92}, {1494, 44}, {1546, 44}};
     return {X[b][0], 7.0f, X[b][1], (float)H - 14.0f};
 }
 
@@ -47,7 +47,9 @@ void Bar::timerCallback()
 
 void Bar::paint(juce::Graphics &g)
 {
-    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff2c2120), 0, 0, juce::Colour(0xff181111), 0, (float)H, false));
+    const bool glass = !(expert && expert());   /* (the simple view: dark glass like it) */
+    g.setGradientFill(glass ? juce::ColourGradient(juce::Colour(0xff15171b), 0, 0, juce::Colour(0xff0c0d10), 0, (float)H, false)
+                            : juce::ColourGradient(juce::Colour(0xff2c2120), 0, 0, juce::Colour(0xff181111), 0, (float)H, false));
     g.fillAll();
     g.setColour(juce::Colour(0xff080404));
     g.fillRect(0.0f, (float)H - 2.0f, (float)getWidth(), 2.0f);
@@ -60,7 +62,7 @@ void Bar::paint(juce::Graphics &g)
             g.fillRoundedRectangle(r, 4.0f);
             g.setColour(juce::Colour(over ? 0xff6a5a40 : 0xff3a3226));
             g.drawRoundedRectangle(r.reduced(0.5f), 4.0f, 1.2f);
-            g.setColour(col::AMBER);
+            g.setColour(glass ? juce::Colour(0xff00d4ff) : col::AMBER);
             g.setFont(lcdFont(22.0f));
             g.drawFittedText(shown, r.reduced(14, 0).withTrimmedRight(20).toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
             g.setColour(col::AMBER.darker(0.5f));
@@ -68,26 +70,30 @@ void Bar::paint(juce::Graphics &g)
             g.drawText(juce::String::fromUTF8("\xe2\x96\xbe"), r.removeFromRight(28.0f), juce::Justification::centred);
             continue;
         }
-        g.setGradientFill(juce::ColourGradient(juce::Colour(over ? 0xff4a3a38 : 0xff382b2a), r.getX(), r.getY(), juce::Colour(over ? 0xff302423 : 0xff241a19),
-                                               r.getX(), r.getBottom(), false));
+        if (glass)
+            g.setColour(juce::Colour(over ? 0xff20323a : 0xff181c22));
+        else
+            g.setGradientFill(juce::ColourGradient(juce::Colour(over ? 0xff4a3a38 : 0xff382b2a), r.getX(), r.getY(), juce::Colour(over ? 0xff302423 : 0xff241a19),
+                                                   r.getX(), r.getBottom(), false));
         g.fillRoundedRectangle(r, 5.0f);
         g.setColour(juce::Colour(0x30ffffff));
         g.drawHorizontalLine((int)r.getY() + 1, r.getX() + 4, r.getRight() - 4);
         g.setColour(juce::Colour(0xff0a0505));
         g.drawRoundedRectangle(r, 5.0f, 1.2f);
-        juce::String t = b == B_PREV ? juce::String::fromUTF8("\xe2\x97\x80") : b == B_NEXT ? juce::String::fromUTF8("\xe2\x96\xb6") : b == B_SAVE ? "SAVE" : b == B_SMALLER ? "A-" : "A+";
-        g.setColour(col::PRINT);
+        juce::String t = b == B_PREV ? juce::String::fromUTF8("\xe2\x97\x80") : b == B_NEXT ? juce::String::fromUTF8("\xe2\x96\xb6") : b == B_SAVE ? "SAVE" : b == B_VIEW ? juce::String(expert && expert() ? "SIMPLE" : "EXPERT") : b == B_SMALLER ? "A-" : "A+";
+        g.setColour(glass ? (b == B_VIEW ? juce::Colour(0xffc04dff) : juce::Colour(0xff00d4ff)) : col::PRINT);
         g.setFont(font(16.0f, true));
         g.drawFittedText(t, r.toNearestInt(), juce::Justification::centred, 1, 0.8f);
     }
     g.setFont(font(14.5f, false));
-    const auto line = juce::Rectangle<int>(690, 0, 748, H);
+    const auto line = juce::Rectangle<int>(690, 0, 648, H);
     if (msg.isNotEmpty()) {
         g.setColour(col::AMBER);
         g.drawFittedText(msg, line, juce::Justification::centredLeft, 2, 0.85f);
     } else {
         g.setColour(juce::Colour(0xff9a8f86));
-        g.drawFittedText(juce::String::fromUTF8("the device: how C0PYC4T reaches your synth  \xc2\xb7  click a section's name to zoom in  \xc2\xb7  right click a knob: MIDI learn"),
+        g.drawFittedText(glass ? juce::String::fromUTF8("five steps, left to right: SETUP, LEVEL, MAP CHECK, RECORD, SEND  \xc2\xb7  EXPERT: the map, LEARN, the tests, PRESETS")
+                               : juce::String::fromUTF8("the device: how C0PYC4T reaches your synth  \xc2\xb7  click a section's name to zoom in  \xc2\xb7  right click a knob: MIDI learn"),
                          line, juce::Justification::centredLeft, 1, 0.85f);
     }
 }
@@ -177,6 +183,7 @@ void Bar::mouseDown(const juce::MouseEvent &e)
             proc.stepDevice(1);
         break;
     case B_DEVICE: deviceMenu(); break;
+    case B_VIEW: if (onView) onView(); break;
     case B_SAVE: saveDialog(); break;
     case B_SMALLER: if (onSize) onSize(-0.1f); break;
     case B_BIGGER: if (onSize) onSize(0.1f); break;
@@ -192,7 +199,12 @@ CopycatEditor::CopycatEditor(CopycatProcessor &p) : AudioProcessorEditor(p), pro
     addAndMakeVisible(bar);
     addAndMakeVisible(holder);
     holder.addAndMakeVisible(panel);
+    holder.addChildComponent(flow);
     panel.say = [this](const juce::String &s) { bar.say(s); };
+    flow.say = [this](const juce::String &s) { bar.say(s); };
+    flow.deviceMenu = [this] { bar.deviceMenu(); };
+    bar.expert = [this] { return proc.expertView; };
+    bar.onView = [this] { setView(!proc.expertView); };
     zoom = std::make_unique<szoom::Driver>(holder, panel, (float)cui::Panel::W, (float)cui::Panel::H, cui::col::AMBER, cui::col::PRINT, &panel.sharp);
     zoom->setSections(panel.zoomSections());
     tips.setFinder([this](juce::Component &c, juce::Point<int>) {
@@ -223,6 +235,17 @@ CopycatEditor::CopycatEditor(CopycatProcessor &p) : AudioProcessorEditor(p), pro
     };
     sized = true;
     setSize((int)std::lround(W * s), (int)std::lround(H * s));
+    setView(proc.expertView);
+}
+
+void CopycatEditor::setView(bool expert)
+{
+    proc.expertView = expert;
+    panel.showReports = expert;
+    panel.setVisible(expert);
+    flow.setVisible(!expert);
+    bar.repaint();
+    resized();
 }
 
 CopycatEditor::~CopycatEditor()
@@ -241,6 +264,8 @@ void CopycatEditor::resized()
     panel.setBounds(0, 0, cui::Panel::W, cui::Panel::H);
     if (zoom)
         zoom->resized();
+    flow.setTransform(juce::AffineTransform::scale(s));
+    flow.setBounds(0, 0, cui::Panel::W, cui::Panel::H);
     if (!sized)
         return;
     proc.uiScale = s;
