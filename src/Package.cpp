@@ -14,8 +14,8 @@ const char *testKey(int t)
 {
     static const char *n[] = {"noise_floor", "wave", "filter_reference", "filter", "noise_reference", "noise_filter", "sweep", "keytrack",
                               "filter_env_decay", "filter_env_attack", "amp_attack", "amp_decay", "amp_release", "lfo", "velocity", "drift", "drive",
-                              "drum_hit", "drum_repeat", "drum_pitch", "drum_decay", "drum_tone", "map_check", "preset"};
-    return t >= 0 && t <= cc::T_PRESET ? n[t] : "?";
+                              "drum_hit", "drum_repeat", "drum_pitch", "drum_decay", "drum_tone", "map_check", "preset", "self_oscillation"};
+    return t >= 0 && t <= cc::T_SELFOSC ? n[t] : "?";
 }
 const char *detailName(int d)
 {
@@ -257,7 +257,7 @@ ChartData Session::chart(int which) const
             break;
         case C_DRIVE:
             if (s.test == cc::T_DRIVE && a.centroidHz > 0.0f)
-                put("BRIGHTNESS", s.x, a.centroidHz);
+                put(s.y > 0.0f ? "BRIGHTNESS, RESO " + pct(s.y) : juce::String("BRIGHTNESS"), s.x, a.centroidHz);
             break;
         default: break;
         }
