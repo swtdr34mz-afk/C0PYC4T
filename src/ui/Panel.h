@@ -49,6 +49,7 @@ public:
     std::vector<szoom::Section> zoomSections() const;
     szoom::Sharp sharp;
     std::function<void(const juce::String &)> say;   /* (a line in the bar above) */
+    bool showReports = true;                         /* (MAP CHECK's report as a window: not in the simple view, it shows it itself) */
 
     struct Knob;
     struct Switch;

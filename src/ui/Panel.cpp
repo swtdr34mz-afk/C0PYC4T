@@ -1285,7 +1285,8 @@ void Panel::poll()
         mapSerialSeen = proc.mapReportSerial.load();
     else if (mapSerialSeen != proc.mapReportSerial.load()) {
         mapSerialSeen = proc.mapReportSerial.load();
-        showMapReport();
+        if (showReports)
+            showMapReport();
     }
     const bool moving = sharp.moving || dfui::inMotion();
     if (wasMoving && !moving)

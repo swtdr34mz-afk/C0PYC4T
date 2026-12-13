@@ -131,6 +131,7 @@ public:
     std::atomic<int> scopePos{0};
     std::atomic<int> midiOutCount{0};
     std::atomic<float> uiScale{1.0f};
+    bool expertView = false;             /* (the window: the EXPERT panel or the simple steps) */
     bool uiScaleSet = false;
     bool isStandalone() const { return wrapperType == wrapperType_Standalone; }
     double sampleRateNow() const { return sr; }
