@@ -21,6 +21,7 @@ public:
     std::function<void(const juce::String &)> say;
     std::function<void()> deviceMenu;   /* (the bar's list of synths) */
     void showStep(int s) { step = juce::jlimit(0, 4, s); repaint(); }
+    void refresh() { timerCallback(); }   /* (the timer's work now: for the screenshots and the film) */
 
 private:
     enum Hit { H_NONE, H_STEP, H_SYNTH, H_OUT, H_IN, H_CHAN, H_AUDIO, H_MAIN, H_SECOND, H_THIRD, H_FOURTH, H_DETAIL };
