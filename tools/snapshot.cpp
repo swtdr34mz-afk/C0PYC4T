@@ -332,7 +332,8 @@ int main(int argc, char **argv)
     if (!film)
         demo(proc, rig, 95.0);
     if (film) {
-        /* the homepage's film: 16 s, 30 fps, 1280 x 792 - the panel, the map, the run, the curves */
+        /* the homepage's film: 16 s, 30 fps, 1280 wide - the simple view's five steps:
+         * SETUP 0 s, LEVEL 2.5 s, MAP CHECK 5.5 s, RECORD 8.5 s, SEND 13 s */
         juce::File out = juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]);
         out.createDirectory();
         proc.label = "REV2 16 #2041";
@@ -341,44 +342,43 @@ int main(int argc, char **argv)
             proc.setParam(CopycatProcessor::gid(g), (g == cc::G_FILTER || g == cc::G_AMP || g == cc::G_LFO) ? 1.0f : 0.0f);
         std::unique_ptr<juce::AudioProcessorEditor> ed(proc.createEditor());
         auto *pe = dynamic_cast<CopycatEditor *>(ed.get());
-        ed->setSize(cui::Panel::W, cui::Panel::H + cui::Bar::H);
         auto &pn = pe->getPanel();
-        auto secs = pn.zoomSections();
-        const float VW = 1280.0f, VH = 792.0f, BAR = (float)cui::Bar::H;
-        auto cropFor = [&](int s) {
-            if (s < 0)
-                return juce::Rectangle<float>(0.0f, 0.0f, (float)cui::Panel::W, (float)(cui::Panel::H + cui::Bar::H));
-            auto r = secs[(size_t)s].area.getUnion(secs[(size_t)s].tab).expanded(16.0f).translated(0.0f, BAR);
-            float w = r.getWidth(), h = r.getHeight();
-            if (w / h > VW / VH)
-                h = w * VH / VW;
-            else
-                w = h * VW / VH;
-            /* (inside the window: a tall section shows its neighbours rather than black) */
-            return juce::Rectangle<float>(w, h).withCentre(r.getCentre()).constrainedWithin({0.0f, 0.0f, (float)cui::Panel::W, (float)(cui::Panel::H + cui::Bar::H)});
-        };
+        const float VW = 1280.0f, VH = 2.0f * std::round(VW * (float)ed->getHeight() / (float)ed->getWidth() * 0.5f);
         const int fps = 30, frames = 16 * fps;
         for (int f = 0; f < frames; ++f) {
             const float t = (float)f / (float)fps;
-            if (f == 2 * fps)
+            if (f == (int)(2.5f * fps))
+                proc.levelCheck();
+            if (f == (int)(5.5f * fps)) {
+                proc.stop();
+                for (int b = 0; b < 40; ++b) {
+                    rig.block();
+                    proc.messageThreadWork();
+                }
+                proc.mapCheck();
+            }
+            if (f == (int)(8.5f * fps)) {
+                proc.stop();
+                for (int b = 0; b < 40; ++b) {
+                    rig.block();
+                    proc.messageThreadWork();
+                }
                 proc.start();
-            if (f == 12 * fps)
-                pn.showPage(1, ccp::C_FILTER);
-            /* the synth plays faster than the film runs: 4.8 s of audio per second shown, from the start on */
-            const int per = t < 2.0f ? 6 : 30;
+            }
+            const int step = t < 2.5f ? 0 : (t < 5.5f ? 1 : (t < 8.5f ? 2 : (t < 13.0f || !proc.lastZip.existsAsFile() ? 3 : 4)));
+            pe->getFlow().refresh();   /* (the view's own timer: the results it shows) */
+            pe->getFlow().showStep(step);
+            /* the synth plays faster than the film runs */
+            const int per = t < 2.5f ? 4 : (t >= 8.5f && t < 13.0f ? 128 : 30);   /* (the run: about 2 min in 4.5 s) */
             for (int b = 0; b < per; ++b)
                 rig.block();
             proc.messageThreadWork();
             juce::Thread::sleep(2);
             pn.poll();
-            const int part = juce::jlimit(0, 3, (int)(t / 4.0f));
-            auto r = cropFor(part == 0 ? -1 : (part == 1 ? 0 : 3));   /* (the panel, the synth, the run: LIVE, then CURVES) */
             juce::Image img(juce::Image::RGB, (int)VW, (int)VH, true);
             {
                 juce::Graphics g(img);
-                g.fillAll(juce::Colour(0xff110908));
-                const float z = VW / r.getWidth();
-                g.addTransform(juce::AffineTransform::translation(-r.getX(), -r.getY()).scaled(z));
+                g.addTransform(juce::AffineTransform::scale(VW / (float)ed->getWidth()));
                 ed->paintEntireComponent(g, true);
             }
             writePng(img, juce::String(argv[2]) + "/f" + juce::String(f).paddedLeft('0', 4) + ".png");
