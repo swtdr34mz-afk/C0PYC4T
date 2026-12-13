@@ -5,6 +5,8 @@ The newest first. To release a new version: raise the number in VERSION and put 
 built into it, and the Discord post follows.
 
 ## Unreleased
+- FILTER now also measures self-oscillation on synths that can mute their oscillators (Take 5 so far): no oscillator, the resonance near and at full, across the cutoff. Shows where the filter starts to sing and how loud.
+- DRIVE at FINE detail runs a second time with the resonance up, to show how the peak reacts to a hot filter.
 - LEVEL CHECK now also measures the synth's noise floor (a moment of silence before the note) and says how far below the note it sits, with tips if it is noisy (screen whine, hum, hiss). Recordings were always made with the noise floor in mind: it is the first take of every run.
 - The level target is now -18 to -6 dB (24 bit has room to spare); if it is too low, turn the synth's own volume all the way up before adding input gain.
 - Fixed: the ZIP was always named after the synth chosen at the start (e.g. "MY PROPHET REV2") even when another synth was recorded. The name now follows the chosen synth, unless you renamed it.

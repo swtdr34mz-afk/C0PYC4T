@@ -82,6 +82,7 @@ struct Device {
     std::array<Control, kRoles> ctl{};
     std::vector<Wave> waves;
     std::vector<Fixed> fixed;
+    std::vector<Fixed> mute;      /* (optional) what silences the oscillators: the filter's self-oscillation, measured on nothing */
     std::vector<uint8_t> sysexInit;   /* (sent once at the start, if any: a complete basic program) */
     std::vector<DrumVoice> drums;     /* a drum machine: its voices (then the tests are HITS, KNOBS, REPEAT) */
     bool isDrum() const { return !drums.empty(); }
@@ -101,7 +102,7 @@ std::string groupNeeds(const Device &d, int g);
 
 enum Test { T_NOISE, T_WAVE, T_FREF, T_FILTER, T_FNOISE_REF, T_FNOISE, T_SWEEP, T_KEYTRACK, T_FENV_D, T_FENV_A, T_AMP_A, T_AMP_D, T_AMP_R, T_LFO, T_VELO, T_DRIFT, T_DRIVE,
            T_DHIT, T_DREP, T_DPITCH, T_DDECAY, T_DTONE, T_MCHECK,
-           T_PRESET };   /* (drums: a hit at a velocity, a repeat, a knob as pitch / length / tone; PRESETS: a stored patch as it is) */
+           T_PRESET, T_SELFOSC };   /* (drums: a hit at a velocity, a repeat, a knob as pitch / length / tone; PRESETS: a stored patch as it is) */
 enum Until { U_FIXED, U_PLATEAU, U_SILENCE };
 enum Detail { D_QUICK, D_NORMAL, D_FINE };
 
@@ -124,6 +125,7 @@ struct Step {
     int voice = -1;               /* (drums) the voice; its knobs at their base, but those in dsets */
     std::vector<Set> dsets;       /* (drums: role = the voice's knob index) */
     bool manual = false;          /* a knob to be turned by hand first: waits for GO */
+    bool mute = false;            /* the device's mute messages first (no oscillator: only what the filter makes itself) */
     std::string prompt;           /* (what to turn, by hand) */
     /* (PRESETS) the synth's own patch, played as it is: no control is sent, only the program change */
     bool keepPatch = false;

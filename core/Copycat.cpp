@@ -172,6 +172,7 @@ std::vector<Device> builtInDevices()
                    {K_NRPN, 16, 0, "FX: OFF"},            {K_NRPN, 23, 0, "REVERB: OFF"},        {K_NRPN, 34, 0, "VINTAGE: 0"},
                    {K_NRPN, 47, 0, "ENV 1 VELOCITY: OFF"}, {K_NRPN, 54, 0, "ENV 2 VELOCITY: OFF"}, {K_NRPN, 53, 127, "ENV 2 (AMP) AMOUNT: FULL"},
                    {K_NRPN, 69, 127, "LFO 2 AMOUNT: NONE"}, {K_NRPN, 64, 0, "LFO 1 CLOCK SYNC: OFF"}};
+        d.mute = {{K_NRPN, 36, 0, "OSC 1 LEVEL: 0"}};
         v.push_back(d);
     }
     {
@@ -698,6 +699,27 @@ std::vector<Step> makePlan(const Device &d, const std::array<bool, kGroups> &gro
             s.name = "CUTOFF " + percent(c) + (r >= 0.0f ? "  RESO " + percent(r) : "");
             add(s);
         }
+        /* the filter on its own: no oscillator, the resonance near and at full. Where it starts to sing, how loud,
+         * how it tracks the cutoff (when the device knows how to mute its oscillators) */
+        if (dt > D_QUICK && !d.mute.empty() && has(R_RESO) && !manual(R_RESO) && !manual(R_CUTOFF)) {
+            const std::vector<float> sres = dt == D_FINE ? std::vector<float>{0.84f, 0.88f, 0.92f, 0.96f, 1.0f} : std::vector<float>{0.88f, 0.94f, 1.0f};
+            for (float r : sres)
+                for (float c : spread(pick(dt, 3, 5, 9))) {
+                    Step s;
+                    s.test = T_SELFOSC;
+                    s.group = G_FILTER;
+                    s.mute = true;
+                    s.sets = {{R_CUTOFF, c}, {R_RESO, r}};
+                    if (has(R_NOISE))
+                        s.sets.push_back({R_NOISE, 0.0f});
+                    s.note = 48;
+                    s.holdS = 1.5f * hs;
+                    s.tailS = 0.4f;
+                    s.x = c, s.y = r;
+                    s.name = "SELF-OSC CUTOFF " + percent(c) + "  RESO " + percent(r);
+                    add(s);
+                }
+        }
         /* the filter on noise: smooth, every frequency at once (when the oscillator can be switched off) */
         const int off = hasWaves ? offIndex(d) : -1;
         if (dt > D_QUICK && off >= 0 && has(R_NOISE) && !manual(R_NOISE) && !manual(R_CUTOFF)) {
@@ -944,6 +966,9 @@ std::vector<Step> makePlan(const Device &d, const std::array<bool, kGroups> &gro
         }
     }
     if (groups[G_DRIVE] && groupNeeds(d, G_DRIVE).empty()) {
+        /* (and at a fine detail once more with the resonance up: how the peak reacts to a hot filter) */
+        const std::vector<float> dres = has(R_RESO) && !manual(R_RESO) && det({R_DRIVE}) == D_FINE ? std::vector<float>{0.0f, 0.67f} : std::vector<float>{0.0f};
+        for (float dr : dres)
         for (float v : spread(pick(det({R_DRIVE}), 3, 5, 9))) {
             Step s;
             s.test = T_DRIVE;
@@ -953,12 +978,12 @@ std::vector<Step> makePlan(const Device &d, const std::array<bool, kGroups> &gro
             if (has(R_CUTOFF))
                 s.sets.push_back({R_CUTOFF, 0.5f});   /* (half open: what the drive adds is heard, not filtered away) */
             if (has(R_RESO))
-                s.sets.push_back({R_RESO, 0.0f});
+                s.sets.push_back({R_RESO, dr});
             s.note = 36;
             s.holdS = 0.9f * hs;
             s.tailS = 0.25f;
-            s.x = v;
-            s.name = "DRIVE " + percent(v);
+            s.x = v, s.y = dr;
+            s.name = "DRIVE " + percent(v) + (dr > 0.0f ? "  RESO " + percent(dr) : "");
             add(s);
         }
     }
@@ -1092,8 +1117,12 @@ void Runner::beginStep(MidiSink &out, int offset)
         return;
     }
     /* the fixed settings: at the start, and now and then again (a synth that was touched in between) */
-    if (cur == 0 || cur % 25 == 0)
+    const bool wasMuted = cur > 0 && steps[(size_t)cur - 1].mute;
+    if (cur == 0 || cur % 25 == 0 || (wasMuted && !s.mute))   /* (after a muted step: the oscillators back) */
         for (auto &f : dev.fixed)
+            fixedMessages(f, channel, msgs);
+    if (s.mute)
+        for (auto &f : dev.mute)
             fixedMessages(f, channel, msgs);
     std::array<float, kRoles> want;
     for (int r = 0; r < kRoles; ++r)
@@ -1954,6 +1983,7 @@ float curveValue(const Analysis &a, int test)
     case T_VELO: return a.peakDb;
     case T_DRIFT:
     case T_WAVE: return a.cents;
+    case T_SELFOSC: return a.rmsDb;
     case T_DRIVE:
     case T_SWEEP: return a.centroidHz;
     case T_NOISE: return a.rmsDb;
