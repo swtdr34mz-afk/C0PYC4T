@@ -514,7 +514,7 @@ struct Panel::Tape : juce::Component
     }
 };
 
-/* the input's level: 24 LEDs from -60 to 0 dB, green - amber - red; the target (-12 .. -6 dB) a bracket above */
+/* the input's level: 24 LEDs from -60 to 0 dB, green - amber - red; the target (-18 .. -6 dB) a bracket above */
 struct Panel::Meter : juce::Component
 {
     std::function<float()> db;
@@ -696,7 +696,7 @@ struct Panel::Screen : juce::Component
                 ls.add(line);
             ls.add("");
             ls.add("1  SYNTH AUDIO TO THIS TRACK'S INPUT, MIDI TO THE SYNTH");
-            ls.add("2  CHECK: ONE NOTE, THE LEVEL (BEST -12 TO -6 DB)");
+            ls.add("2  CHECK: ONE NOTE, THE LEVEL (BEST -18 TO -6 DB)");
             ls.add("3  START. THE ZIP IS MADE BY ITSELF AT THE END");
             lines(g, body, ls, 17.0f, col::AMBER.withAlpha(0.9f));
             return;
@@ -1756,8 +1756,8 @@ juce::Image Panel::makeBackground(juce::Rectangle<float> area, float sc)
         for (int i = 0; i < 6; ++i)
             text(g, dbs[i], 664.0f + 326.0f * (dbv[i] + 60.0f) / 60.0f, 656.0f, 9.5f, PS, true, 30.0f);
         {
-            /* the target: -12 .. -6 dB */
-            const float x0 = 664.0f + 326.0f * 48.0f / 60.0f, x1 = 664.0f + 326.0f * 54.0f / 60.0f;
+            /* the target: -18 .. -6 dB */
+            const float x0 = 664.0f + 326.0f * 42.0f / 60.0f, x1 = 664.0f + 326.0f * 54.0f / 60.0f;
             g.setColour(col::GREEN.withAlpha(0.8f));
             g.drawLine(x0, 610.0f, x1, 610.0f, 1.6f);
             g.drawLine(x0, 610.0f, x0, 615.0f, 1.6f);
