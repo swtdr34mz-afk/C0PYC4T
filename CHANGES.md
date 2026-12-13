@@ -4,6 +4,9 @@ The newest first. To release a new version: raise the number in VERSION and put 
 "## <the new number>". After the merge into main the release is made by itself (build.yml), the downloads are
 built into it, and the Discord post follows.
 
+## 1.4.5
+- MOOG SUB 37: Mod 1 to the filter, Mod 1's PGM amount and Mod 2 are set to 0 first, so an init sound no longer wobbles with an LFO during LEVEL CHECK and the takes.
+
 ## 1.4.4
 - New built-in synth: DSI POLY EVOLVER (CC, from its manual's received controller list; LFO depth through the mod wheel as in program 128).
 
