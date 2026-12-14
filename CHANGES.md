@@ -5,6 +5,8 @@ The newest first. To release a new version: raise the number in VERSION and put 
 built into it, and the Discord post follows.
 
 ## Unreleased
+
+## 1.6.0
 - New device ERICA STEAMPIPE: the CCs to map once in its CC MAP menu, then the filter, the steam envelope, the LFO, the saturation and its presets can be recorded
 - MOOG SUB 37: MAP CHECK no longer finds the LFO on in the rest note after an INIT patch. The LFO depth is now MOD 1 > PITCH itself (it rests at 0), and the mod wheel is set full up instead of being used as the depth.
 - New PATCH CHECK: the first plain notes of a run are checked for a steady pitch on the played note. If the synth is still on a patch with an LFO or a mod on the pitch, the run stops after a few seconds with a hint (load an init patch) instead of recording for half an hour. START again right away runs without the check. LEVEL CHECK warns about it too.
