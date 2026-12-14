@@ -5,6 +5,7 @@ The newest first. To release a new version: raise the number in VERSION and put 
 built into it, and the Discord post follows.
 
 ## Unreleased
+- MOOG SUB 37: MAP CHECK no longer finds the LFO on in the rest note after an INIT patch. The LFO depth is now MOD 1 > PITCH itself (it rests at 0), and the mod wheel is set full up instead of being used as the depth.
 - New PATCH CHECK: the first plain notes of a run are checked for a steady pitch on the played note. If the synth is still on a patch with an LFO or a mod on the pitch, the run stops after a few seconds with a hint (load an init patch) instead of recording for half an hour. START again right away runs without the check. LEVEL CHECK warns about it too.
 - Fix: MIDI Learn now writes clean automation (no host calls from the audio thread). <!-- no-announce -->
 - MAP CHECK no longer flags LFO RATE on every synth: it now compares how fast the LFO wobbles, not only how much. A correctly mapped LFO RATE passes.
