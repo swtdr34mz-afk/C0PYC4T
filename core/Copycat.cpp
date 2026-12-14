@@ -376,6 +376,29 @@ std::vector<Device> builtInDevices()
         v.push_back(d);
     }
     {
+        /* the Erica Synths Steampipe (physical modelling): its parameters have no fixed CCs, they are mapped in its
+         * CC MAP menu, so these numbers are a suggestion the user maps once (the manual's names). The steam envelope
+         * is the amp envelope (it blows the pipe), the pipe's LPF the cutoff, SATURATION the drive, LFO 1 to the pipe's
+         * fine tune the LFO. The reverb goes off through CC 91 */
+        Device d;
+        d.name = "ERICA STEAMPIPE";
+        d.notes = "On the Steampipe: MIDI > CC receive on (DIN or USB), and its MIDI channel. CC MAP: PIPE LPF = 74, "
+                  "STEAM ATTACK = 73, DECAY = 75, SUSTAIN = 79, RELEASE = 72, SATURATION = 70, STEAM MIX = 80, "
+                  "LFO 1 SPEED = 76, LFO 1 AMOUNT = 77, REVERB MIX = 91. Start from the INIT patch, then route LFO 1 "
+                  "to PIPE FINE in the matrix. MAP CHECK first. Then PRESETS: the factory patches as they are.";
+        d.ctl[R_NOISE] = ccCtl(80, 0.0f);
+        d.ctl[R_CUTOFF] = ccCtl(74, 1.0f);
+        d.ctl[R_DRIVE] = ccCtl(70, 0.0f);
+        d.ctl[R_AMP_A] = ccCtl(73, 0.0f);
+        d.ctl[R_AMP_D] = ccCtl(75, 0.5f);
+        d.ctl[R_AMP_S] = ccCtl(79, 1.0f);
+        d.ctl[R_AMP_R] = ccCtl(72, 0.1f);
+        d.ctl[R_LFO_RATE] = ccCtl(76, 0.5f);
+        d.ctl[R_LFO_AMT] = ccCtl(77, 0.0f);
+        d.fixed = {{K_CC, 91, 0, "REVERB MIX: 0"}};
+        v.push_back(d);
+    }
+    {
         /* drum machines whose knobs take no MIDI: their notes; the knobs BY HAND (C0PYC4T says where to turn, then GO) */
         auto hand = [](const char *name) {
             DrumParam p;

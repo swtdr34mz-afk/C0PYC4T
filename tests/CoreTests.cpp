@@ -157,6 +157,20 @@ int main()
             std::printf("      %s: %zu quick steps, about %.1f min\n", nm, p.size(), estimateSeconds(p, tm) / 60.0);
         check(ok && p.size() > 5, (std::string(nm) + ": filter, envelopes, LFO can run").c_str());
     }
+    {
+        /* the Steampipe: no filter envelope (a pipe), but the filter, the amp, the LFO and the drive run */
+        const Device *dv = nullptr;
+        for (auto &x : devs)
+            if (x.name == "ERICA STEAMPIPE")
+                dv = &x;
+        bool ok = dv != nullptr;
+        for (int g : {G_FILTER, G_SWEEP, G_AMP, G_LFO, G_DRIVE})
+            ok = ok && groupNeeds(*dv, g).empty();
+        const auto p = dv ? makePlan(*dv, all, D_QUICK, tm) : std::vector<Step>{};
+        if (dv)
+            std::printf("      ERICA STEAMPIPE: %zu quick steps, about %.1f min\n", p.size(), estimateSeconds(p, tm) / 60.0);
+        check(ok && p.size() > 5, "ERICA STEAMPIPE: filter, amp, LFO, drive can run");
+    }
     for (int dt = 0; dt < 3; ++dt) {
         auto p = makePlan(rev2, all, dt, tm);
         std::printf("      detail %d: %zu steps, about %.1f min\n", dt, p.size(), estimateSeconds(p, tm) / 60.0);
