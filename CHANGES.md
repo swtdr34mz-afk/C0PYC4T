@@ -5,6 +5,7 @@ The newest first. To release a new version: raise the number in VERSION and put 
 built into it, and the Discord post follows.
 
 ## Unreleased
+- Fix: MIDI Learn now writes clean automation (no host calls from the audio thread). <!-- no-announce -->
 - MAP CHECK no longer flags LFO RATE on every synth: it now compares how fast the LFO wobbles, not only how much. A correctly mapped LFO RATE passes.
 - FILTER now also measures self-oscillation on synths that can mute their oscillators (Take 5 so far): no oscillator, the resonance near and at full, across the cutoff. Shows where the filter starts to sing and how loud.
 - DRIVE at FINE detail runs a second time with the resonance up, to show how the peak reacts to a hot filter.
