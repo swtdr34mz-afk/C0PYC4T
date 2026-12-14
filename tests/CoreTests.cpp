@@ -463,6 +463,37 @@ int main()
         check(c.size() == 6 && c[1] == 0x3E && c[3] == 2 && c[4] == 9, "dump request: own hex with BB / PP");
         check(dumpRequest(DUMP_CUSTOM, 0, 0, "F0 zz F7").empty() && dumpRequest(DUMP_CUSTOM, 0, 0, "01 02").empty(), "dump request: bad hex refused");
     }
+    /* PATCH CHECK: a plain patch passes at every octave; a slow, deep LFO on the pitch (a patch left over) is found */
+    {
+        auto play = [](int note, int lfoAmt, int lfoRate, double hold) {
+            Model m;
+            m.nrpn[39] = lfoAmt, m.nrpn[37] = lfoRate;
+            Msg on{}, off{};
+            on.d[0] = 0x90, on.d[1] = (uint8_t)note, on.d[2] = 100;
+            off.d[0] = 0x80, off.d[1] = (uint8_t)note;
+            Take t;
+            const int n = (int)(48000 * (hold + 0.4));
+            t.noteOn = 2400, t.noteOff = 2400 + (int)(48000 * hold), t.length = n;
+            std::vector<float> mono((size_t)n);
+            for (int i = 0; i < n; ++i) {
+                if (i == t.noteOn)
+                    m.midi(on);
+                if (i == t.noteOff)
+                    m.midi(off);
+                mono[(size_t)i] = m.tick();
+            }
+            return patchCheck(mono, 48000.0, t, note);
+        };
+        bool allOk = true;
+        for (int note : {24, 36, 48, 60, 72, 84})
+            allOk = allOk && play(note, 0, 75, 1.2).status == 0;
+        check(allOk, "patch check: a plain patch passes (C1 .. C6)");
+        int found = 0;
+        for (int k = 0; k < 6; ++k)
+            found += play(36 + 6 * k, 127, 0, 1.2).status == 1;   /* (0.1 Hz, an octave: as a left-over patch) */
+        check(found >= 4, "patch check: a slow octave LFO on the pitch is found", found);
+        check(play(48, 0, 75, 1.2).spreadCents < 20.0f, "patch check: a plain note holds its pitch", play(48, 0, 75, 1.2).spreadCents);
+    }
     std::printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
     return fails ? 1 : 0;
 }

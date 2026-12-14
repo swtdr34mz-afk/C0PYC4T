@@ -458,6 +458,10 @@ juce::String CopycatProcessor::start()
     const auto route = outPort.isEmpty() ? juce::String("DAW MIDI out") : "port " + outPort;
     session = std::make_shared<ccp::Session>(device, plan, t, (int)value("detail"), sr, channel.load(), label, route, JucePlugin_VersionString);
     checkMode = false, mapMode = false, presetMode = false;
+    patchChecked = patchBad = 0;
+    patchSkip = patchSkipNext || device.isDrum();
+    patchSkipNext = false;
+    patchStopMsg.clear();
     if (!runner.start(device, plan, channel.load(), t)) {
         session.reset();
         return "Could not start (the audio is not running?)";
@@ -692,6 +696,11 @@ void CopycatProcessor::messageThreadWork()
             }
             if (!a.silent && std::fabs(a.cents) > 60.0f)
                 checkResult << ". The note is " << juce::String((int)std::lround(a.cents)) << " cents off: is the synth transposed?";
+            if (!a.silent && !device.isDrum()) {
+                const auto pc = cc::patchCheck(cc::monoOf(meta), sr, meta, st.note);
+                if (pc.status == 1)
+                    checkResult << ". Not a plain patch: " << juce::String(pc.why) << " - load an init patch (no LFO or mod on the pitch)";
+            }
             message = checkResult;
             checking = false;
             continue;
@@ -699,6 +708,25 @@ void CopycatProcessor::messageThreadWork()
         auto s = session;
         if (s == nullptr)
             continue;
+        if (!patchSkip && !presetMode && patchChecked < 8 && patchStopMsg.isEmpty()) {
+            const auto &st = runner.plan()[(size_t)juce::jmax(0, meta.step)];
+            if ((st.test == cc::T_WAVE || st.test == cc::T_FREF) && !st.mute) {
+                cc::Take tk = meta;
+                tk.l = l, tk.r = r;
+                const auto pc = cc::patchCheck(cc::monoOf(tk), sr, tk, st.note);
+                if (pc.status >= 0) {
+                    patchChecked++;
+                    if (pc.status == 1 && ++patchBad >= 2) {
+                        patchStopMsg = "STOPPED: the synth is not on a plain patch (" + juce::String(pc.why) +
+                                       "). Load an init / basic patch: oscillator on, resonance 0, no LFO or mod on the pitch. Play a key by hand: a steady, plain tone. Then START again (START again right away runs without this check)";
+                        patchSkipNext = true;
+                        runner.stop();
+                        s->stopped = true;
+                        message = patchStopMsg;
+                    }
+                }
+            }
+        }
         s->pending++;
         worker.addJob([s, meta, l = std::move(l), r = std::move(r)]() mutable {
             s->add(meta, std::move(l), std::move(r));
@@ -727,7 +755,10 @@ void CopycatProcessor::messageThreadWork()
         }
         if (s->packed.load() && s->zipFile != lastZip && s->zipFile.existsAsFile()) {
             lastZip = s->zipFile;
-            message = (s->stopped.load() ? "Stopped. Package of the finished steps: " : "Done! Package ready: ") + lastZip.getFileName();
+            if (patchStopMsg.isNotEmpty())
+                message = patchStopMsg;   /* (the few steps it made are not worth sending) */
+            else
+                message = (s->stopped.load() ? "Stopped. Package of the finished steps: " : "Done! Package ready: ") + lastZip.getFileName();
             if (s->presets) {
                 message << "  (" << juce::String(s->dumpCount()) << " SysEx " << (s->dumpCount() == 1 ? "message" : "messages") << ")";
                 presetMode = false;

@@ -255,12 +255,12 @@ std::vector<Device> builtInDevices()
     }
     {
         /* the Moog Subsequent 37 as CC (its manual's CC table, the 7-bit MSBs). The filter EG amount is bipolar (64 = none);
-         * Mod 1's depths follow the mod wheel, so the wheel goes full up and its pitch amount (CC 4) is the LFO depth;
+         * the wheel goes full up and Mod 1's pitch amount (CC 4) is the LFO depth;
          * Mod 1 to the filter, its PGM amount and Mod 2 go to 0, or the full wheel lets an init sound's LFO in */
         Device d;
         d.name = "MOOG SUB 37";
         d.notes = "Sub 37 and Subsequent 37 (same CCs). On the synth (USB or DIN): MIDI > IN PORTS: USB or BOTH, and its MIDI channel. Start from an init preset. "
-                  "The waves by hand (osc 1 wave). Leave the mod wheel down: C0PYC4T sets it. MAP CHECK first.";
+                  "Hold PANEL for 3 seconds for the INIT patch. The waves by hand (osc 1 wave). C0PYC4T sets the mod wheel: don't touch it. MAP CHECK first.";
         d.ctl[R_NOISE] = ccCtl(117, 0.0f);
         d.ctl[R_CUTOFF] = ccCtl(19, 1.0f);
         d.ctl[R_RESO] = ccCtl(21, 0.0f);
@@ -277,15 +277,16 @@ std::vector<Device> builtInDevices()
         d.ctl[R_AMP_S] = ccCtl(30, 1.0f);
         d.ctl[R_AMP_R] = ccCtl(31, 0.1f);
         d.ctl[R_LFO_RATE] = ccCtl(3, 0.5f);
-        /* the LFO's depth by the mod wheel (it scales MOD 1): wheel down = no LFO at all, in every other test.
-         * MOD 1 > PITCH stays full; only the LFO test turns the wheel up */
-        d.ctl[R_LFO_AMT] = ccCtl(1, 0.0f);
+        /* the LFO's depth is MOD 1 > PITCH itself (CC 4): 0 = no LFO at all, in every other test. The wheel is not
+         * trusted for it: how far it scales MOD 1 is set per patch (MOD 1 CONTROL), and on an INIT patch a wheel at 0
+         * still lets the LFO onto the pitch (found by a MAP CHECK on a real Sub 37). So the wheel goes full up, fixed */
+        d.ctl[R_LFO_AMT] = ccCtl(4, 0.0f);
         d.fixed = {{K_CC, 114, 127, "OSC 1 LEVEL: FULL"}, {K_CC, 116, 0, "OSC 2 LEVEL: 0"},   {K_CC, 115, 0, "SUB: 0"},
                    {K_CC, 118, 0, "FEEDBACK: 0"},         {K_CC, 109, 96, "FILTER: -24 DB"},  {K_CC, 86, 0, "FILTER EG VELOCITY: 0"},
                    {K_CC, 87, 0, "AMP EG VELOCITY: 0"},   {K_CC, 65, 0, "GLIDE: OFF"},        {K_CC, 71, 0, "MOD 1 SOURCE: TRIANGLE LFO"},
                    {K_CC, 11, 0, "MOD 1 > FILTER: 0"},    {K_CC, 20, 0, "MOD 1 PGM AMOUNT: 0"},
                    {K_CC, 15, 0, "MOD 2 > PITCH: 0"},     {K_CC, 16, 0, "MOD 2 > FILTER: 0"},
-                   {K_CC, 4, 127, "MOD 1 > PITCH: FULL (THE WHEEL SETS THE DEPTH)"}};
+                   {K_CC, 1, 127, "MOD WHEEL: FULL (MOD 1 > PITCH IS THE LFO DEPTH)"}};
         v.push_back(d);
     }
     {
@@ -1565,6 +1566,114 @@ float t60(const std::vector<float> &env, int from, int to, float top)
     return slope < -1e-4 ? (float)(60.0 / -slope) : 0.0f;
 }
 } // namespace
+
+PatchCheck patchCheck(const std::vector<float> &mono, double sr, const Take &t, int note)
+{
+    PatchCheck pc;
+    if (note < 0 || mono.empty() || sr <= 0.0)
+        return pc;
+    const double want = noteHz((float)note);
+    if (want > 1100.0)
+        return pc;   /* (high notes: the short windows below are not made for them; the low ones tell enough) */
+    /* four to one (a box average: enough for a pitch up to ~1.5 kHz) */
+    const int D = 4;
+    const double s4 = sr / D;
+    const int from = t.noteOn + (int)(0.12 * sr);
+    int to = (t.noteOff > t.noteOn ? t.noteOff : (int)mono.size()) - (int)(0.02 * sr);
+    to = std::min(to, (int)mono.size());
+    if (to - from < (int)(0.3 * sr))
+        return pc;
+    std::vector<float> x;
+    x.reserve((size_t)((to - from) / D + 1));
+    for (int i = from; i + D <= to; i += D) {
+        float s = 0.0f;
+        for (int k = 0; k < D; ++k)
+            s += mono[(size_t)i + (size_t)k];
+        x.push_back(s / D);
+    }
+    /* windows: lags for 8 Hz .. 1.2 kHz (a pitch LFO can pull a note far down, and it must still be seen) */
+    const int minLag = std::max(2, (int)(s4 / 1200.0)), maxLag = (int)(s4 / 8.0), N = (int)(0.09 * s4);
+    const int W = N + maxLag, hop = (int)(0.1 * s4);
+    if ((int)x.size() < W)
+        return pc;
+    std::vector<double> rmsw;
+    for (int st = 0; st + W <= (int)x.size(); st += hop) {
+        double e = 0.0;
+        for (int j = 0; j < W; ++j)
+            e += (double)x[(size_t)(st + j)] * x[(size_t)(st + j)];
+        rmsw.push_back(std::sqrt(e / W));
+    }
+    const double loud = *std::max_element(rmsw.begin(), rmsw.end());
+    if (loud < 1e-5)
+        return pc;   /* (silent: the level check says so) */
+    std::vector<float> d((size_t)maxLag + 1), offs;
+    int wi = 0;
+    for (int st = 0; st + W <= (int)x.size(); st += hop, ++wi) {
+        if (rmsw[(size_t)wi] < loud * 0.03)
+            continue;   /* (a window far down: the note dying away, not the patch) */
+        pc.windows++;
+        const float *p = x.data() + st;
+        /* YIN: the difference function, normalised by its running mean */
+        double run = 0.0;
+        d[0] = 1.0f;
+        int best = -1;
+        for (int tau = 1; tau <= maxLag; ++tau) {
+            double s = 0.0;
+            for (int j = 0; j < N; ++j) {
+                const double v = (double)p[j] - p[j + tau];
+                s += v * v;
+            }
+            run += s;
+            d[(size_t)tau] = run > 0.0 ? (float)(s * tau / run) : 1.0f;
+        }
+        for (int tau = minLag; tau < maxLag; ++tau)
+            if (d[(size_t)tau] < 0.2f) {
+                while (tau + 1 < maxLag && d[(size_t)tau + 1] < d[(size_t)tau])
+                    ++tau;
+                best = tau;
+                break;
+            }
+        if (best < 0) {
+            int m = minLag;
+            for (int tau = minLag; tau < maxLag; ++tau)
+                if (d[(size_t)tau] < d[(size_t)m])
+                    m = tau;
+            if (d[(size_t)m] < 0.35f)
+                best = m;
+        }
+        if (best < 0)
+            continue;
+        double tb = best;
+        if (best > 1 && best < maxLag) {   /* (between the samples) */
+            const double a = d[(size_t)best - 1], b = d[(size_t)best], c = d[(size_t)best + 1], den = a - 2.0 * b + c;
+            if (std::fabs(den) > 1e-9)
+                tb += 0.5 * (a - c) / den;
+        }
+        const double c = 1200.0 * std::log2(s4 / tb / want);
+        offs.push_back((float)(c - 1200.0 * std::round(c / 1200.0)));   /* (an octave up or down is the same note) */
+        pc.voiced++;
+    }
+    if (pc.windows < 3)
+        return pc;
+    if (pc.voiced * 2 < pc.windows) {
+        pc.status = 1;
+        pc.why = "no steady pitch on a held note";
+        return pc;
+    }
+    auto sorted = offs;
+    std::sort(sorted.begin(), sorted.end(), [](float a, float b) { return std::fabs(a) < std::fabs(b); });
+    pc.offCents = std::fabs(sorted[sorted.size() / 2]);
+    pc.spreadCents = *std::max_element(offs.begin(), offs.end()) - *std::min_element(offs.begin(), offs.end());
+    pc.status = 0;
+    if (pc.spreadCents > 120.0f) {
+        pc.status = 1;
+        pc.why = "the pitch moves " + std::to_string((int)std::lround(pc.spreadCents)) + " cents while the note is held";
+    } else if (pc.offCents > 80.0f) {
+        pc.status = 1;
+        pc.why = "the pitch is " + std::to_string((int)std::lround(pc.offCents)) + " cents away from the played note";
+    }
+    return pc;
+}
 
 std::vector<float> monoOf(const Take &t)
 {
