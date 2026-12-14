@@ -1566,6 +1566,114 @@ float t60(const std::vector<float> &env, int from, int to, float top)
 }
 } // namespace
 
+PatchCheck patchCheck(const std::vector<float> &mono, double sr, const Take &t, int note)
+{
+    PatchCheck pc;
+    if (note < 0 || mono.empty() || sr <= 0.0)
+        return pc;
+    const double want = noteHz((float)note);
+    if (want > 1100.0)
+        return pc;   /* (high notes: the short windows below are not made for them; the low ones tell enough) */
+    /* four to one (a box average: enough for a pitch up to ~1.5 kHz) */
+    const int D = 4;
+    const double s4 = sr / D;
+    const int from = t.noteOn + (int)(0.12 * sr);
+    int to = (t.noteOff > t.noteOn ? t.noteOff : (int)mono.size()) - (int)(0.02 * sr);
+    to = std::min(to, (int)mono.size());
+    if (to - from < (int)(0.3 * sr))
+        return pc;
+    std::vector<float> x;
+    x.reserve((size_t)((to - from) / D + 1));
+    for (int i = from; i + D <= to; i += D) {
+        float s = 0.0f;
+        for (int k = 0; k < D; ++k)
+            s += mono[(size_t)i + (size_t)k];
+        x.push_back(s / D);
+    }
+    /* windows: lags for 8 Hz .. 1.2 kHz (a pitch LFO can pull a note far down, and it must still be seen) */
+    const int minLag = std::max(2, (int)(s4 / 1200.0)), maxLag = (int)(s4 / 8.0), N = (int)(0.09 * s4);
+    const int W = N + maxLag, hop = (int)(0.1 * s4);
+    if ((int)x.size() < W)
+        return pc;
+    std::vector<double> rmsw;
+    for (int st = 0; st + W <= (int)x.size(); st += hop) {
+        double e = 0.0;
+        for (int j = 0; j < W; ++j)
+            e += (double)x[(size_t)(st + j)] * x[(size_t)(st + j)];
+        rmsw.push_back(std::sqrt(e / W));
+    }
+    const double loud = *std::max_element(rmsw.begin(), rmsw.end());
+    if (loud < 1e-5)
+        return pc;   /* (silent: the level check says so) */
+    std::vector<float> d((size_t)maxLag + 1), offs;
+    int wi = 0;
+    for (int st = 0; st + W <= (int)x.size(); st += hop, ++wi) {
+        if (rmsw[(size_t)wi] < loud * 0.03)
+            continue;   /* (a window far down: the note dying away, not the patch) */
+        pc.windows++;
+        const float *p = x.data() + st;
+        /* YIN: the difference function, normalised by its running mean */
+        double run = 0.0;
+        d[0] = 1.0f;
+        int best = -1;
+        for (int tau = 1; tau <= maxLag; ++tau) {
+            double s = 0.0;
+            for (int j = 0; j < N; ++j) {
+                const double v = (double)p[j] - p[j + tau];
+                s += v * v;
+            }
+            run += s;
+            d[(size_t)tau] = run > 0.0 ? (float)(s * tau / run) : 1.0f;
+        }
+        for (int tau = minLag; tau < maxLag; ++tau)
+            if (d[(size_t)tau] < 0.2f) {
+                while (tau + 1 < maxLag && d[(size_t)tau + 1] < d[(size_t)tau])
+                    ++tau;
+                best = tau;
+                break;
+            }
+        if (best < 0) {
+            int m = minLag;
+            for (int tau = minLag; tau < maxLag; ++tau)
+                if (d[(size_t)tau] < d[(size_t)m])
+                    m = tau;
+            if (d[(size_t)m] < 0.35f)
+                best = m;
+        }
+        if (best < 0)
+            continue;
+        double tb = best;
+        if (best > 1 && best < maxLag) {   /* (between the samples) */
+            const double a = d[(size_t)best - 1], b = d[(size_t)best], c = d[(size_t)best + 1], den = a - 2.0 * b + c;
+            if (std::fabs(den) > 1e-9)
+                tb += 0.5 * (a - c) / den;
+        }
+        const double c = 1200.0 * std::log2(s4 / tb / want);
+        offs.push_back((float)(c - 1200.0 * std::round(c / 1200.0)));   /* (an octave up or down is the same note) */
+        pc.voiced++;
+    }
+    if (pc.windows < 3)
+        return pc;
+    if (pc.voiced * 2 < pc.windows) {
+        pc.status = 1;
+        pc.why = "no steady pitch on a held note";
+        return pc;
+    }
+    auto sorted = offs;
+    std::sort(sorted.begin(), sorted.end(), [](float a, float b) { return std::fabs(a) < std::fabs(b); });
+    pc.offCents = std::fabs(sorted[sorted.size() / 2]);
+    pc.spreadCents = *std::max_element(offs.begin(), offs.end()) - *std::min_element(offs.begin(), offs.end());
+    pc.status = 0;
+    if (pc.spreadCents > 120.0f) {
+        pc.status = 1;
+        pc.why = "the pitch moves " + std::to_string((int)std::lround(pc.spreadCents)) + " cents while the note is held";
+    } else if (pc.offCents > 80.0f) {
+        pc.status = 1;
+        pc.why = "the pitch is " + std::to_string((int)std::lround(pc.offCents)) + " cents away from the played note";
+    }
+    return pc;
+}
+
 std::vector<float> monoOf(const Take &t)
 {
     std::vector<float> m((size_t)t.length);

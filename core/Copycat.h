@@ -271,6 +271,18 @@ Analysis analyse(const std::vector<float> &mono, double sr, const Take &t, const
 /* a filter test against its reference (the same note with the filter open): the cutoff, the resonance's peak */
 void filterResponse(Analysis &a, const Analysis &ref, bool fromBands);
 
+/* PATCH CHECK: is the synth on a plain patch? On a held note the pitch must stay on the played note (any octave):
+ * a patch left over with an LFO or a mod on the pitch (or a self-oscillating filter swept by one) makes every
+ * measurement useless. The pitch is followed in short windows over the held part. */
+struct PatchCheck {
+    int status = -1;              /* -1 not judged (no note, too high, too short), 0 fine, 1 not a plain patch */
+    float offCents = 0.0f;        /* the median distance from the note (folded into one octave) */
+    float spreadCents = 0.0f;     /* how far the pitch moves while the note is held */
+    int windows = 0, voiced = 0;
+    std::string why;              /* (status 1) what was found */
+};
+PatchCheck patchCheck(const std::vector<float> &mono, double sr, const Take &t, int note);
+
 /* the summary curves for the panel and the profile: one point per finished step, by test */
 struct Point {
     int test;
