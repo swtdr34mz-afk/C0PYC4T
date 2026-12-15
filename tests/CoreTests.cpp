@@ -508,6 +508,15 @@ int main()
         check(found >= 4, "patch check: a slow octave LFO on the pitch is found", found);
         check(play(48, 0, 75, 1.2).spreadCents < 20.0f, "patch check: a plain note holds its pitch", play(48, 0, 75, 1.2).spreadCents);
     }
+    /* MOOG SUB 37: its MOD amounts are bipolar (64 = none). Nothing may rest at 0 = full negative LFO */
+    for (const auto &d : builtInDevices())
+        if (d.name == "MOOG SUB 37") {
+            bool ok = d.ctl[R_LFO_AMT].raw(d.ctl[R_LFO_AMT].base) == 64 && d.ctl[R_LFO_AMT].raw(1.0f) == 127;
+            for (const auto &f : d.fixed)
+                if (f.kind == K_CC && (f.number == 4 || f.number == 11 || f.number == 15 || f.number == 16 || f.number == 17 || f.number == 20))
+                    ok = ok && f.value == 64;
+            check(ok, "Sub 37: every MOD amount rests at noon (64), the LFO test runs 64..127");
+        }
     std::printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
     return fails ? 1 : 0;
 }

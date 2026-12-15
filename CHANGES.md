@@ -5,6 +5,7 @@ The newest first. To release a new version: raise the number in VERSION and put 
 built into it, and the Discord post follows.
 
 ## Unreleased
+- MOOG SUB 37: fixed the LFO that MAP CHECK and the recordings kept finding. The Sub's MOD 1 / MOD 2 amounts are bipolar, so "0" meant full negative modulation; they now rest at the middle (no modulation), MOD 2's programmable amount too.
 
 ## 1.6.0
 - New device ERICA STEAMPIPE: the CCs to map once in its CC MAP menu, then the filter, the steam envelope, the LFO, the saturation and its presets can be recorded
