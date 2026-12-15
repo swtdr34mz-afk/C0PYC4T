@@ -255,7 +255,8 @@ std::vector<Device> builtInDevices()
     }
     {
         /* the Moog Subsequent 37 as CC (its manual's CC table, the 7-bit MSBs). The filter EG amount is bipolar (64 = none);
-         * the wheel goes full up and Mod 1's pitch amount (CC 4) is the LFO depth;
+         * the wheel goes full up and Mod 1's pitch amount (CC 4) is the LFO depth. All Mod amounts are bipolar
+         * (CC 64 = none, 0 = full negative: sending 0 turned the LFO full on, upside down);
          * Mod 1 to the filter, its PGM amount and Mod 2 go to 0, or the full wheel lets an init sound's LFO in */
         Device d;
         d.name = "MOOG SUB 37";
@@ -281,11 +282,15 @@ std::vector<Device> builtInDevices()
          * trusted for it: how far it scales MOD 1 is set per patch (MOD 1 CONTROL), and on an INIT patch a wheel at 0
          * still lets the LFO onto the pitch (found by a MAP CHECK on a real Sub 37). So the wheel goes full up, fixed */
         d.ctl[R_LFO_AMT] = ccCtl(4, 0.0f);
+        d.ctl[R_LFO_AMT].lo = 64;          /* the Sub's mod amounts are bipolar: 64 (noon) = none, 0 = full negative.
+                                              So the depth runs 64 .. 127, and 0 (its rest) is noon */
+        d.ctl[R_LFO_AMT].bipolar = true;
         d.fixed = {{K_CC, 114, 127, "OSC 1 LEVEL: FULL"}, {K_CC, 116, 0, "OSC 2 LEVEL: 0"},   {K_CC, 115, 0, "SUB: 0"},
                    {K_CC, 118, 0, "FEEDBACK: 0"},         {K_CC, 109, 96, "FILTER: -24 DB"},  {K_CC, 86, 0, "FILTER EG VELOCITY: 0"},
                    {K_CC, 87, 0, "AMP EG VELOCITY: 0"},   {K_CC, 65, 0, "GLIDE: OFF"},        {K_CC, 71, 0, "MOD 1 SOURCE: TRIANGLE LFO"},
-                   {K_CC, 11, 0, "MOD 1 > FILTER: 0"},    {K_CC, 20, 0, "MOD 1 PGM AMOUNT: 0"},
-                   {K_CC, 15, 0, "MOD 2 > PITCH: 0"},     {K_CC, 16, 0, "MOD 2 > FILTER: 0"},
+                   {K_CC, 11, 64, "MOD 1 > FILTER: NONE (NOON)"}, {K_CC, 20, 64, "MOD 1 PGM AMOUNT: NONE (NOON)"},
+                   {K_CC, 15, 64, "MOD 2 > PITCH: NONE (NOON)"},  {K_CC, 16, 64, "MOD 2 > FILTER: NONE (NOON)"},
+                   {K_CC, 17, 64, "MOD 2 PGM AMOUNT: NONE (NOON)"},
                    {K_CC, 1, 127, "MOD WHEEL: FULL (MOD 1 > PITCH IS THE LFO DEPTH)"}};
         v.push_back(d);
     }
