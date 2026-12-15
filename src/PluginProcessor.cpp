@@ -34,7 +34,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout CopycatProcessor::layout()
                                                         [](float v, int) { return String((int)std::lround(v)) + " ms"; })));
     }
     l.add(std::make_unique<AudioParameterBool>(ParameterID{"monitor", 1}, "Monitor", true));
-    for (int g = 0; g < cc::kGroups; ++g)
+    l.add(std::make_unique<AudioParameterBool>(ParameterID{"deep", 1}, "Deep scan", false));
+    for (int g = 0; g < cc::kTestGroups; ++g)
         l.add(std::make_unique<AudioParameterBool>(ParameterID{gid(g), 1}, juce::String("Test ") + cc::groupName(g), true));
     return l;
 }
@@ -423,8 +424,10 @@ cc::Timing CopycatProcessor::timing() const
 
 std::vector<cc::Step> CopycatProcessor::previewPlan() const
 {
-    std::array<bool, cc::kGroups> g;
-    for (int i = 0; i < cc::kGroups; ++i)
+    if (value("deep") > 0.5f && !device.isDrum())
+        return cc::makeDeepPlan(device, (int)value("detail"), timing());
+    std::array<bool, cc::kGroups> g{};
+    for (int i = 0; i < cc::kTestGroups; ++i)
         g[(size_t)i] = value(gid(i)) > 0.5f;
     return cc::makePlan(device, g, (int)value("detail"), timing());
 }

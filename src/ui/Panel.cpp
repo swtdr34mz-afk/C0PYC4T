@@ -1094,7 +1094,7 @@ void Panel::build()
     }
 
     /* ---------------- TESTS */
-    for (int gi = 0; gi < cc::kGroups; ++gi) {
+    for (int gi = 0; gi < cc::kTestGroups; ++gi) {
         const float cx = TG_X[gi / 5], cy = TG_Y[gi % 5];
         auto *sw = toggle(CopycatProcessor::gid(gi), 2, cx, cy, next());
         juce::ignoreUnused(sw);
@@ -1694,7 +1694,7 @@ juce::Image Panel::makeBackground(juce::Rectangle<float> area, float sc)
         }
 
         /* TESTS */
-        for (int gi = 0; gi < cc::kGroups; ++gi) {
+        for (int gi = 0; gi < cc::kTestGroups; ++gi) {
             const float cx = TG_X[gi / 5], cy = TG_Y[gi % 5];
             text(g, cc::groupName(gi, proc.device.isDrum()), cx + 46.0f, cy - 10.0f, 12.0f, P, true, 120.0f, juce::Justification::centredLeft);
         }

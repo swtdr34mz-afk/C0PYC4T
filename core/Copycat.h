@@ -93,7 +93,9 @@ struct Device {
 std::vector<Device> builtInDevices();
 
 /* ------------------------------------------------------------------------------------------------- the plan --- */
-enum Group { G_WAVES, G_FILTER, G_SWEEP, G_KEYTRACK, G_FENV, G_AMP, G_LFO, G_VELO, G_DRIFT, G_DRIVE, kGroups };
+enum Group { G_WAVES, G_FILTER, G_SWEEP, G_KEYTRACK, G_FENV, G_AMP, G_LFO, G_VELO, G_DRIFT, G_DRIVE, G_DEEP, kGroups };
+/* (G_DEEP: DEEP SCAN, its own mode - makeDeepPlan; not one of the test switches) */
+constexpr int kTestGroups = G_DEEP;
 const char *groupName(int g);     /* "WAVES", "FILTER", ... */
 const char *groupName(int g, bool drum);   /* (a drum machine: HITS, KNOBS, REPEAT in the first three; the rest unused) */
 const char *groupKey(int g);
@@ -102,7 +104,8 @@ std::string groupNeeds(const Device &d, int g);
 
 enum Test { T_NOISE, T_WAVE, T_FREF, T_FILTER, T_FNOISE_REF, T_FNOISE, T_SWEEP, T_KEYTRACK, T_FENV_D, T_FENV_A, T_AMP_A, T_AMP_D, T_AMP_R, T_LFO, T_VELO, T_DRIFT, T_DRIVE,
            T_DHIT, T_DREP, T_DPITCH, T_DDECAY, T_DTONE, T_MCHECK,
-           T_PRESET, T_SELFOSC };   /* (drums: a hit at a velocity, a repeat, a knob as pitch / length / tone; PRESETS: a stored patch as it is) */
+           T_PRESET, T_SELFOSC,
+           T_DPAIR, T_DRAND, T_DPOLY, T_DMOVE, T_DANCHOR };   /* (DEEP SCAN: two knobs on a grid, every knob at random, a random patch as a chord, two knobs moving, the reference patch again) */   /* (drums: a hit at a velocity, a repeat, a knob as pitch / length / tone; PRESETS: a stored patch as it is) */
 enum Until { U_FIXED, U_PLATEAU, U_SILENCE };
 enum Detail { D_QUICK, D_NORMAL, D_FINE };
 
@@ -133,6 +136,12 @@ struct Step {
     float settleS = -1.0f;        /* (>= 0: this step's own wait after its messages, e.g. a synth loading a patch) */
     std::vector<int> chord;       /* more notes played with note (a chord) */
     bool firstOfPreset = false;   /* (the patch's first step: the moment to ask for its SysEx dump) */
+    /* (DEEP SCAN) a second knob moving while the note is held; cycles > 0: up and down that many times (else once from .. to) */
+    int sweepRole2 = -1;
+    float sweepFrom2 = 0.0f, sweepTo2 = 1.0f;
+    float sweepCycles = 0.0f, sweepCycles2 = 0.0f;
+    int roleX = -1, roleY = -1;   /* (DEEP SCAN pairs: which knobs x and y are) */
+    bool holdout = false;         /* (DEEP SCAN: kept back to check the finished plugin against, not used to tune it) */
 };
 
 struct Timing {
@@ -144,6 +153,13 @@ struct Timing {
 };
 
 std::vector<Step> makePlan(const Device &d, const std::array<bool, kGroups> &groups, int detail, const Timing &t);
+/* DEEP SCAN: knobs measured together instead of one at a time - pairs that act on each other on a grid (at low, middle
+ * and high notes), a few hundred patches with every knob at a random position at once (a Latin hypercube, the same for
+ * every run of a device: seeded by its name; every tenth one kept back as a check), some of them as chords, two knobs
+ * moving at different speeds on a held note, and the same reference patch every 30 steps (how the synth drifts).
+ * Only knobs sent by MIDI; the LFO stays where it rests. */
+std::vector<Step> makeDeepPlan(const Device &d, int detail, const Timing &t);
+uint32_t deepSeed(const Device &d);
 /* how long a plan takes, about (seconds; steps that wait for the sound: their likely length) */
 double estimateSeconds(const std::vector<Step> &plan, const Timing &t);
 
@@ -225,7 +241,7 @@ private:
     int recPos = 0, quietRun = 0, steadyRun = 0;
     float lastWin = -200.0f, peakSeen = -200.0f;
     std::vector<float> winHist;   /* (the window levels of the held note, for "settled") */
-    int sweepLast = -1;
+    int sweepLast = -1, sweepLast2 = -1;
     /* a 20 ms window of the input's power, for "the sound has died away / settled" */
     std::vector<float> win;
     int winPos = 0, winCount = 0;

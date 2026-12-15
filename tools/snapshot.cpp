@@ -68,7 +68,7 @@ struct Rig {
 
 static void quickPlan(CopycatProcessor &p, std::initializer_list<int> groups)
 {
-    for (int g = 0; g < cc::kGroups; ++g)
+    for (int g = 0; g < cc::kTestGroups; ++g)
         p.setParam(CopycatProcessor::gid(g), 0.0f);
     for (int g : groups)
         p.setParam(CopycatProcessor::gid(g), 1.0f);
@@ -223,7 +223,7 @@ static void demo(CopycatProcessor &proc, Rig &rig, double seconds)
 {
     proc.label = "REV2 16 #2041";
     proc.setParam("detail", 1.0f);
-    for (int g = 0; g < cc::kGroups; ++g)
+    for (int g = 0; g < cc::kTestGroups; ++g)
         proc.setParam(CopycatProcessor::gid(g), g == cc::G_DRIVE ? 0.0f : 1.0f);
     proc.setParam(CopycatProcessor::gid(cc::G_WAVES), 0.0f);
     proc.start();
@@ -338,7 +338,7 @@ int main(int argc, char **argv)
         out.createDirectory();
         proc.label = "REV2 16 #2041";
         proc.setParam("detail", 0.0f);
-        for (int g = 0; g < cc::kGroups; ++g)
+        for (int g = 0; g < cc::kTestGroups; ++g)
             proc.setParam(CopycatProcessor::gid(g), (g == cc::G_FILTER || g == cc::G_AMP || g == cc::G_LFO) ? 1.0f : 0.0f);
         std::unique_ptr<juce::AudioProcessorEditor> ed(proc.createEditor());
         auto *pe = dynamic_cast<CopycatEditor *>(ed.get());
@@ -390,12 +390,19 @@ int main(int argc, char **argv)
 
     juce::String out = argc > 1 ? argv[1] : "c0pyc4t.png";
     float scale = argc > 2 ? (float)std::atof(argv[2]) : 1.0f;
+    if (std::getenv("DEEP") != nullptr) {   /* (RECORD with DEEP SCAN chosen) */
+        proc.setParam("deep", 1.0f);
+        proc.setParam("detail", 2.0f);
+        proc.deviceChanged();
+    }
     std::unique_ptr<juce::AudioProcessorEditor> ed(proc.createEditor());
     ed->setSize(cui::Panel::W, cui::Panel::H + cui::Bar::H);
     auto &pn = dynamic_cast<CopycatEditor *>(ed.get())->getPanel();
     pn.poll();
     if (std::getenv("EXPERT") != nullptr)   /* (the expert view) */
         dynamic_cast<CopycatEditor *>(ed.get())->setView(true);
+    if (std::getenv("IDLE") != nullptr)   /* (not running) */
+        proc.runner.state = cc::Runner::IDLE;
     if (auto *fs = std::getenv("FLOWSTEP"))   /* (the simple view at a step) */
         dynamic_cast<CopycatEditor *>(ed.get())->getFlow().showStep(std::atoi(fs));
     auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, scale);

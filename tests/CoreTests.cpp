@@ -2,6 +2,7 @@
  * Copyright (C) 2026 swtdr34mz (C0PYC4T · SWTD AUDIO) */
 /* C0PYC4T's core tests, without JUCE: a simulated synth (a Rev2's NRPN, a known filter, known envelope times, a known
  * LFO) is measured by the Runner and the analysis, and what they find is checked against what the model does. */
+#include <algorithm>
 #include "../core/Copycat.h"
 #include "SynthModel.h"
 #include <cmath>
@@ -534,6 +535,57 @@ int main()
             check(grid >= 27 && full, "Sub 37: DRIVE measures drive x resonance x cutoff together", grid);
             std::printf("      SUB 37 DRIVE only: %zu steps, about %.1f min\n", makePlan(d, only, D_NORMAL, tq).size(), estimateSeconds(makePlan(d, only, D_NORMAL, tq), tq) / 60.0);
         }
+    /* DEEP SCAN: pairs, random patches (a Latin hypercube, the same each time), chords, moving knobs, references */
+    {
+        const Device *sub = nullptr;
+        for (auto &x : devs)
+            if (x.name == "MOOG SUB 37")
+                sub = &x;
+        check(sub != nullptr && groupNeeds(*sub, G_DEEP).empty(), "Sub 37 can run DEEP SCAN");
+        if (sub != nullptr) {
+            for (int dt = 0; dt < 3; ++dt) {
+                auto p = makeDeepPlan(*sub, dt, tm);
+                int pairs = 0, rnd = 0, poly = 0, mv = 0, ref = 0, hold = 0;
+                for (auto &s : p) {
+                    pairs += s.test == T_DPAIR, rnd += s.test == T_DRAND, poly += s.test == T_DPOLY, mv += s.test == T_DMOVE, ref += s.test == T_DANCHOR;
+                    hold += s.holdout;
+                }
+                std::printf("      DEEP SCAN detail %d: %zu steps (%d pairs, %d random, %d chords, %d moving, %d references), about %.1f min\n", dt, p.size(), pairs, rnd, poly,
+                            mv, ref, estimateSeconds(p, tm) / 60.0);
+                check(pairs > 0 && rnd >= 50 && mv >= 1 && ref >= 2 && hold == rnd / 10, "DEEP SCAN has every part, every tenth patch kept back");
+                check(estimateSeconds(p, tm) < 45.0 * 60.0, "DEEP SCAN stays under 45 minutes", estimateSeconds(p, tm) / 60.0);
+            }
+            auto a = makeDeepPlan(*sub, 1, tm), b = makeDeepPlan(*sub, 1, tm);
+            bool same = a.size() == b.size();
+            for (size_t i = 0; same && i < a.size(); ++i)
+                for (size_t k = 0; k < a[i].sets.size() && same; ++k)
+                    same = a[i].sets[k].v == b[i].sets[k].v && a[i].note == b[i].note;
+            check(same, "DEEP SCAN's random patches are the same every run");
+            /* each knob's range used evenly: every tenth of it holds a tenth of the patches (+- 1) */
+            std::vector<const Step *> rs;
+            for (auto &s : a)
+                if (s.test == T_DRAND || s.test == T_DPOLY)
+                    rs.push_back(&s);
+            bool even = !rs.empty();
+            for (int role : {(int)R_CUTOFF, (int)R_RESO}) {
+                float lo, hi;
+                lo = role == R_CUTOFF ? 0.15f : 0.0f, hi = 1.0f;
+                std::array<int, 10> bins{};
+                for (auto *s : rs)
+                    for (auto &st : s->sets)
+                        if (st.role == role)
+                            ++bins[(size_t)std::clamp((int)((st.v - lo) / (hi - lo) * 10.0f), 0, 9)];
+                for (int c : bins)
+                    even = even && std::abs(c - (int)rs.size() / 10) <= 1;
+            }
+            check(even, "DEEP SCAN spreads every knob evenly (Latin hypercube)");
+            bool both = false;
+            for (auto &s : a)
+                both = both || (s.test == T_DMOVE && s.sweepRole >= 0 && s.sweepRole2 >= 0 && s.sweepCycles2 > s.sweepCycles);
+            check(both, "DEEP SCAN moves two knobs at different speeds");
+        }
+    }
+
     std::printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
     return fails ? 1 : 0;
 }

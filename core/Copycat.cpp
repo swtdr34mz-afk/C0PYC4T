@@ -449,19 +449,19 @@ std::vector<Device> builtInDevices()
 /* ========================================================================================== the plan === */
 const char *groupName(int g)
 {
-    static const char *n[kGroups] = {"WAVES", "FILTER", "SWEEP", "KEY TRACK", "FILTER ENV", "AMP ENV", "LFO", "VELOCITY", "DRIFT", "DRIVE"};
+    static const char *n[kGroups] = {"WAVES", "FILTER", "SWEEP", "KEY TRACK", "FILTER ENV", "AMP ENV", "LFO", "VELOCITY", "DRIFT", "DRIVE", "DEEP SCAN"};
     return g >= 0 && g < kGroups ? n[g] : "?";
 }
 const char *groupName(int g, bool drum)
 {
     if (!drum)
         return groupName(g);
-    static const char *n[kGroups] = {"HITS", "KNOBS", "REPEAT", "", "", "", "", "", "", ""};
+    static const char *n[kGroups] = {"HITS", "KNOBS", "REPEAT", "", "", "", "", "", "", "", ""};
     return g >= 0 && g < kGroups ? n[g] : "?";
 }
 const char *groupKey(int g)
 {
-    static const char *n[kGroups] = {"waves", "filter", "sweep", "keytrack", "filter_env", "amp_env", "lfo", "velocity", "drift", "drive"};
+    static const char *n[kGroups] = {"waves", "filter", "sweep", "keytrack", "filter_env", "amp_env", "lfo", "velocity", "drift", "drive", "deep_scan"};
     return g >= 0 && g < kGroups ? n[g] : "?";
 }
 
@@ -504,6 +504,13 @@ std::string groupNeeds(const Device &d, int g)
         return a.empty() ? need(R_LFO_AMT) : a;
     }
     case G_DRIVE: return need(R_DRIVE);
+    case G_DEEP: {
+        int n = 0;
+        for (int r = R_NOISE; r < kRoles; ++r)
+            if (d.ctl[(size_t)r].sendable())
+                ++n;
+        return d.ctl[R_CUTOFF].sendable() && n >= 2 ? std::string() : std::string("CUTOFF AND ONE MORE BY MIDI");
+    }
     default: return {};
     }
 }
@@ -1062,6 +1069,205 @@ std::vector<Step> makePlan(const Device &d, const std::array<bool, kGroups> &gro
     return plan;
 }
 
+/* ============================================================================================ DEEP SCAN === */
+namespace
+{
+/* (its own small generator: the same numbers on every computer, so a plugin can rebuild the very same patches) */
+struct Rng {
+    uint32_t x;
+    uint32_t next()
+    {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        return x;
+    }
+    float unit() { return (float)(next() >> 8) / 16777216.0f; }
+    int below(int n) { return n <= 1 ? 0 : (int)(next() % (uint32_t)n); }
+};
+/* where a knob is sensible at random: envelope times not so long that a note is all attack, enough sustain to hear */
+void deepRange(int r, float &lo, float &hi)
+{
+    lo = 0.0f, hi = 1.0f;
+    switch (r) {
+    case R_CUTOFF: lo = 0.15f; break;
+    case R_FENV_A:
+    case R_FENV_D:
+    case R_FENV_R:
+    case R_AMP_D: hi = 0.7f; break;
+    case R_AMP_A: hi = 0.5f; break;
+    case R_AMP_R: hi = 0.6f; break;
+    case R_AMP_S: lo = 0.35f; break;
+    case R_NOISE: hi = 0.6f; break;
+    default: break;
+    }
+}
+} // namespace
+
+uint32_t deepSeed(const Device &d)
+{
+    uint32_t h = 2166136261u;   /* (FNV-1a of the device's name) */
+    for (unsigned char c : d.name)
+        h = (h ^ c) * 16777619u;
+    return h ? h : 1u;
+}
+
+std::vector<Step> makeDeepPlan(const Device &d, int detail, const Timing &t)
+{
+    std::vector<Step> plan;
+    if (d.isDrum() || !groupNeeds(d, G_DEEP).empty())
+        return plan;
+    const float hs = std::max(0.25f, t.holdScale);
+    const float maxT = std::max(1.0f, t.maxTailS);
+    auto ok = [&](int r) { return d.ctl[(size_t)r].sendable(); };
+    const bool hasWaves = !d.waves.empty() && ok(R_WAVE);
+    const int saw = hasWaves ? d.sawIndex() : -1;
+    auto base = [&](Step &s) {
+        s.group = G_DEEP;
+        if (saw >= 0)
+            s.sets.push_back({R_WAVE, (float)saw});
+    };
+    int sinceAnchor = 0, anchors = 0;
+    auto anchor = [&] {
+        Step s;
+        base(s);
+        s.test = T_DANCHOR;
+        if (ok(R_CUTOFF))
+            s.sets.push_back({R_CUTOFF, 0.5f});
+        s.note = 48;
+        s.holdS = 0.6f * hs;
+        s.tailS = 0.25f;
+        s.x = (float)anchors;
+        s.name = "REFERENCE " + std::to_string(++anchors);
+        plan.push_back(s);
+        sinceAnchor = 0;
+    };
+    auto add = [&](Step s) {
+        if (sinceAnchor >= 30)
+            anchor();
+        plan.push_back(std::move(s));
+        ++sinceAnchor;
+    };
+    {
+        Step s;
+        s.test = T_NOISE, s.group = -1, s.name = "NOISE FLOOR", s.note = -1, s.holdS = 1.5f, s.tailS = 0.0f;
+        plan.push_back(s);
+    }
+    anchor();
+
+    /* 1. pairs that act on each other, on a grid */
+    struct Pair {
+        int a, b;
+    };
+    std::vector<Pair> pairs;
+    for (Pair p : {Pair{R_CUTOFF, R_RESO}, Pair{R_DRIVE, R_RESO}, Pair{R_CUTOFF, R_DRIVE}, Pair{R_CUTOFF, R_FENV_AMT}, Pair{R_FENV_AMT, R_FENV_D},
+                   Pair{R_RESO, R_FENV_AMT}, Pair{R_CUTOFF, R_KEYTRACK}})
+        if (ok(p.a) && ok(p.b))
+            pairs.push_back(p);
+    pairs.resize(std::min(pairs.size(), (size_t)pick(detail, 3, 5, 6)));
+    const int gridN = pick(detail, 3, 5, 5);
+    const std::vector<int> gridNotes = detail == D_QUICK ? std::vector<int>{48} : (detail == D_FINE ? std::vector<int>{36, 60, 84} : std::vector<int>{36, 60});
+    for (const Pair &p : pairs) {
+        const bool env = p.a == R_FENV_AMT || p.b == R_FENV_AMT || p.a == R_FENV_D || p.b == R_FENV_D;
+        for (int nt : gridNotes)
+            for (float y : spread(gridN))
+                for (float x : spread(gridN)) {
+                    Step s;
+                    base(s);
+                    s.test = T_DPAIR;
+                    s.sets.push_back({p.a, x});
+                    s.sets.push_back({p.b, y});
+                    /* (the filter half shut where the pair has no cutoff of its own: what the other two do is heard) */
+                    if (p.a != R_CUTOFF && p.b != R_CUTOFF && ok(R_CUTOFF))
+                        s.sets.push_back({R_CUTOFF, env ? 0.25f : 0.5f});
+                    if (env && p.a != R_FENV_D && p.b != R_FENV_D && ok(R_FENV_D))
+                        s.sets.push_back({R_FENV_D, 0.4f});
+                    if (env && ok(R_FENV_S))
+                        s.sets.push_back({R_FENV_S, 0.0f});
+                    s.note = nt;
+                    s.holdS = (env ? 1.2f : 0.7f) * hs;
+                    s.tailS = 0.3f;
+                    s.x = x, s.y = y, s.roleX = p.a, s.roleY = p.b;
+                    s.name = std::string(roleName(p.a)) + " " + percent(x) + "  " + roleName(p.b) + " " + percent(y) + "  " + noteName(nt);
+                    add(s);
+                }
+    }
+
+    /* 2. every knob at random at once (a Latin hypercube: each knob's range cut into as many slices as there are
+     *    patches, every slice used once); notes and velocities spread the same way */
+    std::vector<int> roles;
+    for (int r = R_NOISE; r < kRoles; ++r)
+        if (r != R_LFO_RATE && r != R_LFO_AMT && ok(r))
+            roles.push_back(r);
+    Rng rng{deepSeed(d)};
+    const int nRand = pick(detail, 50, 120, 240), nPoly = pick(detail, 0, 6, 12);
+    const int total = nRand + nPoly;
+    auto strata = [&] {
+        std::vector<int> v((size_t)total);
+        for (int i = 0; i < total; ++i)
+            v[(size_t)i] = i;
+        for (int i = total - 1; i > 0; --i)
+            std::swap(v[(size_t)i], v[(size_t)rng.below(i + 1)]);
+        return v;
+    };
+    std::vector<std::vector<int>> perm;
+    for (size_t k = 0; k < roles.size() + 2; ++k)
+        perm.push_back(strata());
+    static const int velos[3] = {45, 90, 127};
+    for (int i = 0; i < total; ++i) {
+        const bool poly = i >= nRand;
+        Step s;
+        s.group = G_DEEP;
+        s.test = poly ? T_DPOLY : T_DRAND;
+        if (hasWaves)
+            s.sets.push_back({R_WAVE, (float)rng.below((int)d.waves.size())});
+        for (size_t k = 0; k < roles.size(); ++k) {
+            float lo, hi;
+            deepRange(roles[k], lo, hi);
+            const float u = ((float)perm[k][(size_t)i] + rng.unit()) / (float)total;
+            s.sets.push_back({roles[k], lo + (hi - lo) * u});
+        }
+        const float un = ((float)perm[roles.size()][(size_t)i] + 0.5f) / (float)total;
+        s.note = poly ? 48 : 36 + (int)std::lround(un * 48.0f);   /* (C2 .. C6) */
+        if (poly)
+            s.chord = {55, 60, 64};
+        s.velocity = velos[perm[roles.size() + 1][(size_t)i] % 3];
+        s.holdS = 2.5f * hs;
+        s.holdUntil = U_PLATEAU;
+        s.tailS = std::min(maxT, 4.0f);
+        s.tailUntil = U_SILENCE;
+        s.holdout = !poly && i % 10 == 9;
+        s.x = (float)i;
+        s.name = std::string(poly ? "CHORD " : "PATCH ") + std::to_string(poly ? i - nRand + 1 : i + 1) + " / " + std::to_string(poly ? nPoly : nRand) + (s.holdout ? "  (CHECK)" : "");
+        add(s);
+    }
+
+    /* 3. two knobs moving on a held note, at different speeds: every combination of their positions passes by */
+    int moves = 0;
+    const int nMove = pick(detail, 1, 3, 5);
+    for (const Pair &p : pairs) {
+        if (moves >= nMove || p.a == R_KEYTRACK || p.b == R_KEYTRACK)
+            continue;
+        Step s;
+        base(s);
+        s.test = T_DMOVE;
+        if (p.a != R_CUTOFF && p.b != R_CUTOFF && ok(R_CUTOFF))
+            s.sets.push_back({R_CUTOFF, 0.5f});
+        s.sweepRole = p.a, s.sweepFrom = 0.0f, s.sweepTo = 1.0f, s.sweepCycles = 1.0f;
+        s.sweepRole2 = p.b, s.sweepFrom2 = 0.0f, s.sweepTo2 = 1.0f, s.sweepCycles2 = 3.5f;
+        s.roleX = p.a, s.roleY = p.b;
+        s.note = 48;
+        s.holdS = detail == D_FINE ? 12.0f : 8.0f;
+        s.tailS = 0.3f;
+        s.x = (float)moves;
+        s.name = std::string("MOVING ") + roleName(p.a) + " + " + roleName(p.b);
+        add(s);
+        ++moves;
+    }
+    anchor();
+    return plan;
+}
+
 double estimateSeconds(const std::vector<Step> &plan, const Timing &t)
 {
     double s = 0.0;
@@ -1180,6 +1386,8 @@ void Runner::beginStep(MidiSink &out, int offset)
         want[(size_t)st.role] = st.v;
     if (s.sweepRole >= 0)
         want[(size_t)s.sweepRole] = s.sweepFrom;
+    if (s.sweepRole2 >= 0)
+        want[(size_t)s.sweepRole2] = s.sweepFrom2;
     for (int r = 0; r < kRoles; ++r) {
         const Control &c = dev.ctl[(size_t)r];
         if (!c.sendable())
@@ -1385,23 +1593,34 @@ void Runner::process(const float *const *in, int nch, int n, MidiSink &out)
                     phase = P_HOLD;
                     phasePos = 0;
                     phaseLen = std::max<int64_t>(1, (int64_t)(s.holdS * sr));
-                    sweepLast = -1;
+                    sweepLast = sweepLast2 = -1;
                 }
             } else if (phase == P_HOLD) {
                 stepProgress = 0.75f * (float)phasePos / (float)phaseLen;
                 /* a knob turned while the note is held: a new value every 5 ms */
-                if (s.sweepRole >= 0 && phasePos % std::max(1, (int)(sr * 0.005)) == 1) {
-                    const Control &c = dev.ctl[(size_t)s.sweepRole];
+                if ((s.sweepRole >= 0 || s.sweepRole2 >= 0) && phasePos % std::max(1, (int)(sr * 0.005)) == 1) {
                     const float f = (float)phasePos / (float)phaseLen;
-                    const int raw = c.raw(s.sweepFrom + (s.sweepTo - s.sweepFrom) * f);
-                    if (raw != sweepLast && c.sendable()) {
-                        msgs.clear();
-                        controlMessages(c, channel, raw, msgs);
-                        for (auto &m : msgs)
-                            out.send(i, m);
-                        sweepLast = raw;
-                        lastRaw[(size_t)s.sweepRole] = raw;
-                    }
+                    auto turn = [&](int role, float from, float to, float cycles, int &last) {
+                        if (role < 0)
+                            return;
+                        const Control &c = dev.ctl[(size_t)role];
+                        float k = f;
+                        if (cycles > 0.0f) {   /* (up and down) */
+                            const float ph = f * cycles - std::floor(f * cycles);
+                            k = ph < 0.5f ? 2.0f * ph : 2.0f - 2.0f * ph;
+                        }
+                        const int raw = c.raw(from + (to - from) * k);
+                        if (raw != last && c.sendable()) {
+                            msgs.clear();
+                            controlMessages(c, channel, raw, msgs);
+                            for (auto &m : msgs)
+                                out.send(i, m);
+                            last = raw;
+                            lastRaw[(size_t)role] = raw;
+                        }
+                    };
+                    turn(s.sweepRole, s.sweepFrom, s.sweepTo, s.sweepCycles, sweepLast);
+                    turn(s.sweepRole2, s.sweepFrom2, s.sweepTo2, s.sweepCycles2, sweepLast2);
                 }
                 bool done = phasePos >= phaseLen || full;
                 bool trunc = (phasePos >= phaseLen && s.holdUntil != U_FIXED) || full;
@@ -2142,7 +2361,12 @@ float curveValue(const Analysis &a, int test)
     case T_WAVE: return a.cents;
     case T_SELFOSC: return a.rmsDb;
     case T_DRIVE:
+    case T_DPAIR:
+    case T_DRAND:
+    case T_DPOLY:
+    case T_DMOVE:
     case T_SWEEP: return a.centroidHz;
+    case T_DANCHOR: return a.cents;
     case T_NOISE: return a.rmsDb;
     case T_DHIT:
     case T_DREP: return a.peakDb;
@@ -2161,7 +2385,12 @@ const char *curveUnit(int test)
     case T_KEYTRACK:
     case T_LFO:
     case T_DRIVE:
+    case T_DPAIR:
+    case T_DRAND:
+    case T_DPOLY:
+    case T_DMOVE:
     case T_SWEEP: return "Hz";
+    case T_DANCHOR: return "cents";
     case T_FENV_D:
     case T_FENV_A:
     case T_AMP_A:
