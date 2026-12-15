@@ -4,7 +4,7 @@ The newest first. To release a new version: raise the number in VERSION and put 
 "## <the new number>". After the merge into main the release is made by itself (build.yml), the downloads are
 built into it, and the Discord post follows.
 
-## Unreleased
+## 1.6.1
 - MOOG SUB 37: fixed the LFO that MAP CHECK and the recordings kept finding. The Sub's MOD 1 / MOD 2 amounts are bipolar, so "0" meant full negative modulation; they now rest at the middle (no modulation), MOD 2's programmable amount too.
 
 ## 1.6.0
