@@ -1015,6 +1015,26 @@ std::vector<Step> makePlan(const Device &d, const std::array<bool, kGroups> &gro
             s.name = "DRIVE " + percent(v) + (dr > 0.0f ? "  RESO " + percent(dr) : "");
             add(s);
         }
+        /* how DRIVE, RESONANCE and CUTOFF act on each other: a hot filter can swallow its own resonance (a grid,
+           with the cutoff by MIDI; at QUICK it is left out) */
+        if (has(R_RESO) && !manual(R_RESO) && has(R_CUTOFF) && !manual(R_CUTOFF) && !manual(R_DRIVE) && detail != D_QUICK)
+            for (float cut : {0.3f, 0.55f, 0.8f})
+                for (float dr : {0.0f, 0.33f, 0.67f, 0.85f})
+                    for (float v : {0.0f, 0.5f, 1.0f}) {
+                        Step s;
+                        s.test = T_DRIVE;
+                        s.group = G_DRIVE;
+                        withSaw(s);
+                        s.sets.push_back({R_DRIVE, v});
+                        s.sets.push_back({R_CUTOFF, cut});
+                        s.sets.push_back({R_RESO, dr});
+                        s.note = 36;
+                        s.holdS = 1.0f * hs;
+                        s.tailS = 0.25f;
+                        s.x = v, s.y = dr;
+                        s.name = "DRIVE " + percent(v) + "  RESO " + percent(dr) + "  CUTOFF " + percent(cut);
+                        add(s);
+                    }
     }
 
     /* knobs turned by hand: a step waits for GO when one of them is to be somewhere else than in the step before */

@@ -517,6 +517,23 @@ int main()
                     ok = ok && f.value == 64;
             check(ok, "Sub 37: every MOD amount rests at noon (64), the LFO test runs 64..127");
         }
+    /* DRIVE x RESONANCE x CUTOFF: a hot filter may swallow its resonance; the DRIVE group measures them together */
+    for (const auto &d : builtInDevices())
+        if (d.name == "MOOG SUB 37") {
+            std::array<bool, kGroups> only{};
+            only[G_DRIVE] = true;
+            Timing tq;
+            int grid = 0;
+            bool full = false;
+            for (const auto &s : makePlan(d, only, D_NORMAL, tq)) {
+                bool c = false;
+                for (auto &st : s.sets) c = c || st.role == R_CUTOFF;
+                if (s.test == T_DRIVE && c && s.y > 0.0f) ++grid;
+                if (s.test == T_DRIVE && s.x == 1.0f && s.y == 0.85f) full = true;
+            }
+            check(grid >= 27 && full, "Sub 37: DRIVE measures drive x resonance x cutoff together", grid);
+            std::printf("      SUB 37 DRIVE only: %zu steps, about %.1f min\n", makePlan(d, only, D_NORMAL, tq).size(), estimateSeconds(makePlan(d, only, D_NORMAL, tq), tq) / 60.0);
+        }
     std::printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
     return fails ? 1 : 0;
 }
