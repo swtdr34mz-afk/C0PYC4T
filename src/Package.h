@@ -25,7 +25,7 @@ struct StepResult {
 };
 
 /* a chart: what the panel's CURVES page and the report draw */
-enum Chart { C_FILTER, C_NOISE_FILTER, C_KEYTRACK, C_FENV, C_AMP, C_LFO, C_TUNING, C_HARMONICS, C_VELOCITY, C_DRIFT, C_DRIVE,
+enum Chart { C_FILTER, C_NOISE_FILTER, C_KEYTRACK, C_FENV, C_AMP, C_LFO, C_TUNING, C_HARMONICS, C_VELOCITY, C_DRIFT, C_DRIVE, C_DEEP,
             C_DHITS, C_DPITCH, C_DDECAY, C_DTONE, C_DREPEAT, kCharts };   /* (the last five: drum machines) */
 struct Series {
     juce::String name;

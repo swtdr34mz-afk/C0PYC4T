@@ -4,6 +4,10 @@ The newest first. To release a new version: raise the number in VERSION and put 
 "## <the new number>". After the merge into main the release is made by itself (build.yml), the downloads are
 built into it, and the Discord post follows.
 
+## 1.7.0
+- New: DEEP SCAN, the fourth choice in RECORD. Instead of one knob at a time it measures knobs together: the pairs that act on each other (cutoff and resonance, drive and resonance, the filter envelope ...) on a grid at low, middle and high notes, a few hundred patches with every knob at a random position at once (some as chords), two knobs moving at different speeds on a held note, and the same reference patch every 30 steps to see how the synth drifts. About 35 minutes (5 and 20 minutes in the full panel's QUICK and NORMAL). Only knobs sent by MIDI.
+- The package marks every tenth random patch as a check: it is kept back to compare the finished plugin against.
+
 ## 1.6.2
 - DRIVE now also measures how drive, resonance and cutoff act on each other: 36 more steps, about a minute (not at QUICK). A hot filter can swallow its own resonance, and this shows how much.
 

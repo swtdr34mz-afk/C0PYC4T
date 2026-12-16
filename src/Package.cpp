@@ -14,8 +14,9 @@ const char *testKey(int t)
 {
     static const char *n[] = {"noise_floor", "wave", "filter_reference", "filter", "noise_reference", "noise_filter", "sweep", "keytrack",
                               "filter_env_decay", "filter_env_attack", "amp_attack", "amp_decay", "amp_release", "lfo", "velocity", "drift", "drive",
-                              "drum_hit", "drum_repeat", "drum_pitch", "drum_decay", "drum_tone", "map_check", "preset", "self_oscillation"};
-    return t >= 0 && t <= cc::T_SELFOSC ? n[t] : "?";
+                              "drum_hit", "drum_repeat", "drum_pitch", "drum_decay", "drum_tone", "map_check", "preset", "self_oscillation",
+                              "deep_pair", "deep_random", "deep_chord", "deep_moving", "deep_reference"};
+    return t >= 0 && t <= cc::T_DANCHOR ? n[t] : "?";
 }
 const char *detailName(int d)
 {
@@ -124,7 +125,7 @@ StepResult Session::result(int step) const
 const char *Session::chartName(int w)
 {
     static const char *n[kCharts] = {"FILTER CUTOFF", "FILTER ON NOISE", "KEY TRACK", "FILTER ENVELOPE", "AMP ENVELOPE", "LFO RATE",
-                                     "TUNING", "HARMONICS", "VELOCITY", "DRIFT", "DRIVE",
+                                     "TUNING", "HARMONICS", "VELOCITY", "DRIFT", "DRIVE", "DEEP SCAN",
                                      "DRUM VELOCITY", "DRUM PITCH", "DRUM DECAY", "DRUM TONE", "HIT TO HIT"};
     return w >= 0 && w < kCharts ? n[w] : "?";
 }
@@ -148,6 +149,11 @@ int Session::chartFor(int test)
     case cc::T_VELO: return C_VELOCITY;
     case cc::T_DRIFT: return C_DRIFT;
     case cc::T_DRIVE: return C_DRIVE;
+    case cc::T_DPAIR:
+    case cc::T_DRAND:
+    case cc::T_DPOLY:
+    case cc::T_DMOVE:
+    case cc::T_DANCHOR: return C_DEEP;
     case cc::T_DHIT: return C_DHITS;
     case cc::T_DPITCH: return C_DPITCH;
     case cc::T_DDECAY: return C_DDECAY;
@@ -170,6 +176,14 @@ ChartData Session::chart(int which) const
         return c.series.back();
     };
     auto pct = [](float v) { return juce::String((int)std::lround(v * 100.0f)) + " %"; };
+    int deepX = -1, deepY = -1, deepNote = 999;   /* (DEEP SCAN's chart: its first pair, at that pair's lowest note) */
+    for (const auto &s : plan)
+        if (s.test == cc::T_DPAIR) {
+            if (deepX < 0)
+                deepX = s.roleX, deepY = s.roleY;
+            if (s.roleX == deepX && s.roleY == deepY)
+                deepNote = juce::jmin(deepNote, s.note);
+        }
     for (size_t i = 0; i < plan.size(); ++i) {
         const auto &s = plan[i];
         const auto &r = res[i];
@@ -255,6 +269,11 @@ ChartData Session::chart(int which) const
             if (s.test == cc::T_DRIFT && a.f0 > 0.0f)
                 put("PITCH", s.x + 1.0f, a.cents);
             break;
+        case C_DEEP:
+            /* the first pair on the grid at its lowest note: brightness over knob x, one line per position of knob y */
+            if (s.test == cc::T_DPAIR && a.centroidHz > 0.0f && s.roleX == deepX && s.roleY == deepY && s.note == deepNote)
+                put(juce::String(cc::roleName(s.roleY)) + " " + pct(s.y), s.x, a.centroidHz);
+            break;
         case C_DRIVE:
             if (s.test == cc::T_DRIVE && a.centroidHz > 0.0f)
                 put(s.y > 0.0f ? "BRIGHTNESS, RESO " + pct(s.y) : juce::String("BRIGHTNESS"), s.x, a.centroidHz);
@@ -298,6 +317,7 @@ ChartData Session::chart(int which) const
     case C_HARMONICS: c.xLabel = "HARMONIC", c.yLabel = "dB", c.xPercent = false, c.xMin = 1.0f, c.xMax = 16.0f, c.yMin = -60.0f, c.yMax = 5.0f; break;
     case C_VELOCITY: c.xLabel = "VELOCITY", c.yLabel = "dB", c.xPercent = false, c.xMin = 0.0f, c.xMax = 127.0f, c.yMin = -60.0f, c.yMax = 0.0f; break;
     case C_DRIFT: c.xLabel = "NOTE PLAYED", c.yLabel = "cents", c.xPercent = false, c.xMin = 1.0f, c.xMax = 32.0f, c.yMin = -10.0f, c.yMax = 10.0f; break;
+    case C_DEEP: c.xLabel = deepX >= 0 ? juce::String(cc::roleName(deepX)) + " KNOB" : juce::String("KNOB"), c.yLabel = "Hz", c.logY = true, c.yMin = 100.0f, c.yMax = 10000.0f; break;
     case C_DRIVE: c.xLabel = "DRIVE KNOB", c.yLabel = "Hz", c.logY = true, c.yMin = 100.0f, c.yMax = 10000.0f; break;
     case C_DHITS: c.xLabel = "VELOCITY", c.yLabel = "dB", c.xPercent = false, c.xMin = 0.0f, c.xMax = 127.0f, c.yMin = -60.0f, c.yMax = 0.0f; break;
     case C_DPITCH: c.xLabel = "KNOB", c.yLabel = "Hz", c.logY = true, c.yMin = 20.0f, c.yMax = 5000.0f; break;
@@ -391,9 +411,28 @@ juce::var Session::toJson() const
             else
                 sets->setProperty(cc::roleKey(st.role), (double)st.v);
         }
+        auto sweepText = [](float from, float to, float cycles) {
+            return cycles > 0.0f ? juce::String(from) + " .. " + juce::String(to) + " and back, " + juce::String(cycles) + " times"
+                                 : juce::String(from) + " .. " + juce::String(to);
+        };
         if (s.sweepRole >= 0)
-            sets->setProperty(juce::String(cc::roleKey(s.sweepRole)) + "_sweep", juce::String(s.sweepFrom) + " .. " + juce::String(s.sweepTo));
+            sets->setProperty(juce::String(cc::roleKey(s.sweepRole)) + "_sweep", sweepText(s.sweepFrom, s.sweepTo, s.sweepCycles));
+        if (s.sweepRole2 >= 0)
+            sets->setProperty(juce::String(cc::roleKey(s.sweepRole2)) + "_sweep", sweepText(s.sweepFrom2, s.sweepTo2, s.sweepCycles2));
         x->setProperty("set", juce::var(sets));
+        if (s.group == cc::G_DEEP) {
+            if (s.roleX >= 0)
+                x->setProperty("pair", juce::String(cc::roleKey(s.roleX)) + " x " + juce::String(cc::roleKey(s.roleY)));
+            if (s.test == cc::T_DRAND || s.test == cc::T_DPOLY)
+                x->setProperty("holdout", s.holdout);
+            if (!s.chord.empty()) {
+                juce::Array<juce::var> ns;
+                ns.add(s.note);
+                for (int c : s.chord)
+                    ns.add(c);
+                x->setProperty("notes", ns);
+            }
+        }
         x->setProperty("holdS", s.holdS);
         x->setProperty("manual", s.manual);
         const auto &a = r.a;
