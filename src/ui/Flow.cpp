@@ -631,7 +631,12 @@ void Flow::paint(juce::Graphics &g)
                     juce::Justification::centredLeft);
             if (i >= 0 && i < (int)plan.size()) {
                 dotText(g, juce::String(plan[(size_t)i].name), {result.getX(), result.getY() + 64.0f, result.getWidth(), 22.0f}, 16.0f, CY, juce::Justification::centredLeft);
-                if (proc.waiting()) {
+                if (proc.runner.wentQuiet()) {
+                    g.setColour(YEL.withAlpha(blink ? 1.0f : 0.7f));
+                    g.setFont(font(26.0f, true));
+                    g.drawFittedText("NO SOUND FROM THE SYNTH. Paused. Check it (volume, cables), press a key on it, then GO ON.",
+                                     result.withTrimmedTop(110.0f).withHeight(120.0f).toNearestInt(), juce::Justification::topLeft, 3, 0.9f);
+                } else if (proc.waiting()) {
                     g.setColour(PU.withAlpha(blink ? 1.0f : 0.7f));
                     g.setFont(font(30.0f, true));
                     g.drawFittedText(juce::String(plan[(size_t)i].prompt), result.withTrimmedTop(110.0f).withHeight(120.0f).toNearestInt(), juce::Justification::topLeft, 3,

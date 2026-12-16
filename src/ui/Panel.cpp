@@ -1119,6 +1119,16 @@ void Panel::build()
         lcds.push_back(st);
     }
     toggle("detail", 3, 684.0f, 492.0f, next());
+    /* (DEEP SCAN: the knobs together instead of the tests above; DETAIL sets its size) */
+    auto *deep = add<Btn>(722.0f, 540.0f, 100.0f, 22.0f, next());
+    deep->legend = "DEEP SCAN";
+    deep->ledColour = col::GREEN;
+    deep->lit = [this] { return proc.value("deep") > 0.5f ? 1.0f : 0.0f; };
+    deep->enabled = [this] { return !proc.running() && !proc.device.isDrum(); };
+    deep->onDown = [this] {
+        proc.setParam("deep", proc.value("deep") > 0.5f ? 0.0f : 1.0f);
+        proc.deviceChanged();
+    };
     knob("hold", 818.0f, 498.0f, 38.0f, dfui::KS_BLACK_POINTER, next());
     knob("settle", 888.0f, 498.0f, 38.0f, dfui::KS_BLACK_POINTER, next());
     knob("tail", 958.0f, 498.0f, 38.0f, dfui::KS_BLACK_POINTER, next());
@@ -1178,7 +1188,7 @@ void Panel::build()
         if (proc.waiting() && i >= 0 && i < (int)plan.size())
             return juce::String(plan[(size_t)i].prompt).toUpperCase() + ", THEN GO";
         if (proc.running() && i >= 0 && i < (int)plan.size())
-            return juce::String(i + 1) + " / " + juce::String(n) + "   " + juce::String(plan[(size_t)i].name) + (proc.runner.isPaused() ? "   (PAUSED)" : "");
+            return juce::String(i + 1) + " / " + juce::String(n) + "   " + juce::String(plan[(size_t)i].name) + (proc.runner.wentQuiet() ? "   (PAUSED: NO SOUND FROM THE SYNTH)" : proc.runner.isPaused() ? "   (PAUSED)" : "");
         if (proc.runner.state.load() == cc::Runner::DONE && proc.session != nullptr)
             return juce::String(proc.session->stopped.load() ? "STOPPED" : "DONE") + "   " + juce::String(proc.session->finished.load()) + " RECORDINGS";
         return juce::String("READY   ") + juce::String(proc.planSteps) + " STEPS, ABOUT " + minutes(proc.planSeconds);
