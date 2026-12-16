@@ -198,8 +198,15 @@ public:
     void stop() { stopReq = true; }
     void go() { goReq = true; }
     void skip() { skipReq = true; }
-    void setPaused(bool p) { paused = p; }
+    void setPaused(bool p)
+    {
+        paused = p;
+        if (!p)
+            quietAlarm = false;
+    }
     bool isPaused() const { return paused.load(); }
+    /* the reference patch came back silent while the first one sounded: the run paused itself (the synth went quiet) */
+    bool wentQuiet() const { return quietAlarm.load(); }
 
     /* (audio thread) in: the synth's audio (1 or 2 channels) */
     void process(const float *const *in, int numChannels, int n, MidiSink &out);
@@ -248,7 +255,8 @@ private:
     double winSum = 0.0;
     double noiseAcc = 0.0;
     int64_t noiseN = 0;
-    std::atomic<bool> stopReq{false}, goReq{false}, skipReq{false}, paused{false};
+    std::atomic<bool> stopReq{false}, goReq{false}, skipReq{false}, paused{false}, quietAlarm{false};
+    float refPeak = -200.0f;   /* (the first reference patch's peak) */
 };
 
 /* ------------------------------------------------------------------------------------------------ analysis --- */

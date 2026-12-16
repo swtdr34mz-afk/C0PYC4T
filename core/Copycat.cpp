@@ -1336,6 +1336,8 @@ bool Runner::start(const Device &d, std::vector<Step> plan, int ch, const Timing
         s = 0;
     stopReq = false;
     goReq = false;
+    quietAlarm = false;
+    refPeak = -200.0f;
     skipReq = false;
     paused = false;
     cur = -1;
@@ -1684,8 +1686,21 @@ void Runner::process(const float *const *in, int nch, int n, MidiSink &out)
                 }
             }
         } else if (phase == P_GAP) {
-            if (++phasePos >= phaseLen)
+            if (++phasePos >= phaseLen) {
+                /* every note released before the next step: a note-off lost on the way (a busy USB port) left a
+                 * mono synth holding one note, and with low-note priority it played nothing more (a Sub 37, 1.7.0) */
+                if (s.group == G_DEEP && s.note >= 0)   /* (DEEP SCAN: hundreds of notes in a row; the other tests are short) */
+                    out.send(i, Msg{{(uint8_t)(0xB0 | ((channel - 1) & 15)), 123, 0}});
+                if (s.test == T_DANCHOR) {   /* (the reference patch: is the synth still there?) */
+                    if (refPeak < -150.0f)
+                        refPeak = peakSeen;
+                    else if (refPeak > thresh + 20.0f && peakSeen < thresh) {
+                        quietAlarm = true;
+                        paused = true;
+                    }
+                }
                 phase = P_START;
+            }
         }
     }
 }
