@@ -713,7 +713,11 @@ void CopycatProcessor::messageThreadWork()
             if (!a.silent && checkFloor > -119.0f) {
                 const int fl = (int)std::lround(checkFloor), gap = (int)std::lround(a.peakDb - checkFloor);
                 checkResult << ". Noise floor " << fl << " dB (" << gap << " dB below the note)";
-                if (gap < 40)
+                if (gap < 30 || checkFloor > -45.0f)
+                    /* (too much: a BOOST / Hi-Z / mic input or a hum loop; NOT GOOD, so nobody records 35 minutes of it) */
+                    checkResult = "LEVEL CHECK: TOO MUCH NOISE: " + juce::String(fl) + " dB without a note (" + juce::String(gap) +
+                                  " dB below it). Interface: BOOST / PAD / Hi-Z off, line input, less gain; synth volume up. Still there? Synth and computer on one power strip";
+                else if (gap < 40)
                     checkResult << " - noisy: synth volume all the way up, less input gain; check cables and hum. Fine to record: C0PYC4T takes the noise into account";
                 else
                     checkResult << " - fine";
