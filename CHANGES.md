@@ -4,6 +4,9 @@ The newest first. To release a new version: raise the number in VERSION and put 
 "## <the new number>". After the merge into main the release is made by itself (build.yml), the downloads are
 built into it, and the Discord post follows.
 
+## Unreleased
+- New device VERMONA PERFOURMER MKII: its knobs take no MIDI, so C0PYC4T tells you which knob to turn and where, then GO (about 35 knob turns in a QUICK run). WAVES, FILTER, KEY TRACK, AMP, LFO and DRIFT. Each of its four voices sounds a bit different: put each voice on its own MIDI channel (M1) and run WAVES and DRIFT once per voice.
+
 ## 1.7.1
 - DEEP SCAN in the full panel too: the DEEP SCAN button under DETAIL (DETAIL sets its size there).
 - DEEP SCAN releases every note before the next step. On a Sub 37 a lost note-off left one note hanging, and the synth played nothing more for the rest of the run.
