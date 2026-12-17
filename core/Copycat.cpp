@@ -254,6 +254,30 @@ std::vector<Device> builtInDevices()
         v.push_back(d);
     }
     {
+        /* the Vermona PERfourMER MKII: four analogue mono voices, no patch memory, its knobs take no MIDI (only notes,
+         * bend, mod wheel, aftertouch, velocity, clock), so every knob BY HAND. One ADSR per voice drives VCF and VCA
+         * (VCA MODE EG), so the envelope is measured as AMP; the filter envelope's depth is not a test of its own. The
+         * four voices differ: in M1 every voice on its own MIDI channel, one run per channel shows how. */
+        Device d;
+        d.name = "VERMONA PERFOURMER MKII";
+        d.notes = "The PERfourMER's knobs take no MIDI: C0PYC4T says which knob to turn, then GO. Play mode M1, voice 1 on "
+                  "its own MIDI channel (MIDI CH, TRIG), the other voices' VOLUME down. Voice 1: OCTAVE 8', GLIDE 0, "
+                  "EG INT (VCO) at the middle, TUNE at the middle, SYNC off; VCF EG INT 0, LFO INT 0, TRACK 50 %; "
+                  "VCA MODE EG, PAN at the middle; velocity, mod wheel, aftertouch and bend off. Then the other voices "
+                  "the same way on their channels (WAVES and DRIFT are enough): no two voices sound alike.";
+        d.waves = {{"SINE", 0}, {"TRIANGLE", 1}, {"SQUARE", 2}, {"SAW", 3}};
+        for (int r : {R_WAVE, R_CUTOFF, R_RESO, R_KEYTRACK, R_AMP_A, R_AMP_D, R_AMP_S, R_AMP_R, R_LFO_RATE, R_LFO_AMT}) {
+            d.ctl[(size_t)r].kind = K_MANUAL;
+            d.ctl[(size_t)r].base = 0.5f;
+        }
+        d.ctl[R_WAVE].base = 3.0f;                     /* (SAW) */
+        d.ctl[R_CUTOFF].base = 1.0f;
+        d.ctl[R_RESO].base = d.ctl[R_AMP_A].base = d.ctl[R_LFO_AMT].base = 0.0f;
+        d.ctl[R_AMP_S].base = 1.0f;
+        d.ctl[R_AMP_R].base = 0.1f;
+        v.push_back(d);
+    }
+    {
         /* the Moog Subsequent 37 as CC (its manual's CC table, the 7-bit MSBs). The filter EG amount is bipolar (64 = none);
          * the wheel goes full up and Mod 1's pitch amount (CC 4) is the LFO depth. All Mod amounts are bipolar
          * (CC 64 = none, 0 = full negative: sending 0 turned the LFO full on, upside down);

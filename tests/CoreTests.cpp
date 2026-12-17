@@ -159,6 +159,23 @@ int main()
         check(ok && p.size() > 5, (std::string(nm) + ": filter, envelopes, LFO can run").c_str());
     }
     {
+        /* the PERfourMER MKII: every knob by hand (no MIDI); filter, amp, LFO, waves run, and every knob step waits for GO */
+        const Device *dv = nullptr;
+        for (auto &x : devs)
+            if (x.name == "VERMONA PERFOURMER MKII")
+                dv = &x;
+        bool ok = dv != nullptr;
+        for (int g : {G_WAVES, G_FILTER, G_KEYTRACK, G_AMP, G_LFO, G_DRIFT})
+            ok = ok && groupNeeds(*dv, g).empty();
+        const auto p = dv ? makePlan(*dv, all, D_QUICK, tm) : std::vector<Step>{};
+        int hand = 0;
+        for (auto &s : p)
+            hand += s.manual ? 1 : 0;
+        if (dv)
+            std::printf("      VERMONA PERFOURMER MKII: %zu quick steps, %d by hand, about %.1f min\n", p.size(), hand, estimateSeconds(p, tm) / 60.0);
+        check(ok && p.size() > 5 && hand > 5 && hand < (int)p.size(), "VERMONA PERFOURMER MKII: by hand, filter, amp, LFO can run");
+    }
+    {
         /* the Steampipe: no filter envelope (a pipe), but the filter, the amp, the LFO and the drive run */
         const Device *dv = nullptr;
         for (auto &x : devs)
