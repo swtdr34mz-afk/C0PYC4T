@@ -1421,8 +1421,11 @@ void Runner::beginStep(MidiSink &out, int offset)
     if (s.mute)
         for (auto &f : dev.mute)
             fixedMessages(f, channel, msgs);
-    if (s.volume >= 0 || (cur > 0 && steps[(size_t)cur - 1].volume >= 0))   /* (the MIDI volume: set, and back to full after) */
-        msgs.push_back(Msg{{(uint8_t)(0xB0 | (channel - 1 & 15)), 7, (uint8_t)std::clamp(s.volume >= 0 ? s.volume : 127, 0, 127)}});
+    /* the MIDI volume (CC 7): set on every run's first step (LEVEL CHECK included) and whenever it changes, so every step
+       plays at a known volume - a synth's own volume knob is overridden by it (Take 5: 127 is ~15 dB above a knob at noon) */
+    const int vol = s.volume >= 0 ? s.volume : 127;
+    if (cur == 0 || cur % 25 == 0 || vol != (steps[(size_t)cur - 1].volume >= 0 ? steps[(size_t)cur - 1].volume : 127))
+        msgs.push_back(Msg{{(uint8_t)(0xB0 | (channel - 1 & 15)), 7, (uint8_t)std::clamp(vol, 0, 127)}});
     std::array<float, kRoles> want;
     for (int r = 0; r < kRoles; ++r)
         want[(size_t)r] = dev.ctl[(size_t)r].base;
