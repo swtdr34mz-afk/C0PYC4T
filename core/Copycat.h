@@ -135,6 +135,7 @@ struct Step {
     int program = -1, bank = -1;  /* program >= 0: a program change first (bank >= 0: CC 0 = 0 and CC 32 = bank before it) */
     float settleS = -1.0f;        /* (>= 0: this step's own wait after its messages, e.g. a synth loading a patch) */
     std::vector<int> chord;       /* more notes played with note (a chord) */
+    int volume = -1;              /* (0..127) the synth's MIDI volume (CC 7) for this step; -1: full, as always */
     bool firstOfPreset = false;   /* (the patch's first step: the moment to ask for its SysEx dump) */
     /* (DEEP SCAN) a second knob moving while the note is held; cycles > 0: up and down that many times (else once from .. to) */
     int sweepRole2 = -1;

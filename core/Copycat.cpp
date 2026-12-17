@@ -1112,6 +1112,7 @@ uint32_t deepSeed(const Device &d)
     return h ? h : 1u;
 }
 
+constexpr int kChordVolume = 64;
 std::vector<Step> makeDeepPlan(const Device &d, int detail, const Timing &t)
 {
     std::vector<Step> plan;
@@ -1229,8 +1230,10 @@ std::vector<Step> makeDeepPlan(const Device &d, int detail, const Timing &t)
         }
         const float un = ((float)perm[roles.size()][(size_t)i] + 0.5f) / (float)total;
         s.note = poly ? 48 : 36 + (int)std::lround(un * 48.0f);   /* (C2 .. C6) */
-        if (poly)
+        if (poly) {
             s.chord = {55, 60, 64};
+            s.volume = kChordVolume;   /* (four voices: turned down by MIDI, so they don't clip the input) */
+        }
         s.velocity = velos[perm[roles.size() + 1][(size_t)i] % 3];
         s.holdS = 2.5f * hs;
         s.holdUntil = U_PLATEAU;
@@ -1239,6 +1242,19 @@ std::vector<Step> makeDeepPlan(const Device &d, int detail, const Timing &t)
         s.holdout = !poly && i % 10 == 9;
         s.x = (float)i;
         s.name = std::string(poly ? "CHORD " : "PATCH ") + std::to_string(poly ? i - nRand + 1 : i + 1) + " / " + std::to_string(poly ? nPoly : nRand) + (s.holdout ? "  (CHECK)" : "");
+        if (poly && i == nRand) {
+            /* before the chords: one note at full MIDI volume and at the chords' volume - how much quieter the chords
+               were made, measured (the package adds it back: chordGainDb) */
+            for (int v : {127, kChordVolume}) {
+                Step g = s;
+                g.test = T_DANCHOR;
+                g.chord.clear();
+                g.volume = v;
+                g.holdout = false;
+                g.name = v == 127 ? "CHORD GAIN A (FULL)" : "CHORD GAIN B (CHORD VOLUME)";
+                add(g);
+            }
+        }
         add(s);
     }
 
@@ -1381,6 +1397,8 @@ void Runner::beginStep(MidiSink &out, int offset)
     if (s.mute)
         for (auto &f : dev.mute)
             fixedMessages(f, channel, msgs);
+    if (s.volume >= 0 || (cur > 0 && steps[(size_t)cur - 1].volume >= 0))   /* (the MIDI volume: set, and back to full after) */
+        msgs.push_back(Msg{{(uint8_t)(0xB0 | (channel - 1 & 15)), 7, (uint8_t)std::clamp(s.volume >= 0 ? s.volume : 127, 0, 127)}});
     std::array<float, kRoles> want;
     for (int r = 0; r < kRoles; ++r)
         want[(size_t)r] = dev.ctl[(size_t)r].base;

@@ -385,6 +385,8 @@ juce::var Session::toJson() const
         x->setProperty("file", r.file);
         x->setProperty("note", s.note);
         x->setProperty("velocity", s.velocity);
+        if (s.volume >= 0)
+            x->setProperty("volumeCC", s.volume);
         if (s.test == cc::T_PRESET) {
             x->setProperty("program", s.program);
             if (s.bank >= 0)
@@ -487,6 +489,20 @@ juce::var Session::toJson() const
         steps.add(juce::var(x));
     }
     o->setProperty("steps", steps);
+    /* (DEEP SCAN) how much quieter the chords were played (MIDI volume): one note at full and at the chords' volume.
+       Add it to a chord's levels for the real ones; 0 when the synth ignores the MIDI volume */
+    {
+        float full = 0.0f, low = 0.0f;
+        bool a = false, b = false;
+        for (size_t i = 0; i < plan.size(); ++i) {
+            if (!res[i].done || res[i].a.silent)
+                continue;
+            if (plan[i].name == "CHORD GAIN A (FULL)") full = res[i].a.rmsDb, a = true;
+            if (plan[i].name == "CHORD GAIN B (CHORD VOLUME)") low = res[i].a.rmsDb, b = true;
+        }
+        if (a && b)
+            o->setProperty("chordGainDb", num(full - low, 2).getDoubleValue());
+    }
     return juce::var(o);
 }
 
