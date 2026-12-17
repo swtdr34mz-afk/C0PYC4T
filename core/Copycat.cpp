@@ -1377,6 +1377,8 @@ bool Runner::start(const Device &d, std::vector<Step> plan, int ch, const Timing
     stopReq = false;
     goReq = false;
     quietAlarm = false;
+    clipAlarm = false;
+    clipRun = 0;
     refPeak = -200.0f;
     skipReq = false;
     paused = false;
@@ -1593,6 +1595,7 @@ void Runner::process(const float *const *in, int nch, int n, MidiSink &out)
                 lastWin = -200.0f;
                 winHist.clear();
                 peakSeen = -200.0f;
+                stepPeak = 0.0f;
                 noiseAcc = 0.0;
                 noiseN = 0;
                 phase = P_PRE;
@@ -1610,6 +1613,7 @@ void Runner::process(const float *const *in, int nch, int n, MidiSink &out)
                 ++recPos;
             }
             const float p = 0.5f * (l * l + r * r);
+            stepPeak = std::max(stepPeak, std::max(std::fabs(l), std::fabs(r)));
             winSum += (double)p - (double)win[(size_t)winPos];
             win[(size_t)winPos] = p;
             winPos = (winPos + 1) % wsz;
@@ -1736,6 +1740,15 @@ void Runner::process(const float *const *in, int nch, int n, MidiSink &out)
                  * mono synth holding one note, and with low-note priority it played nothing more (a Sub 37, 1.7.0) */
                 if (s.group == G_DEEP && s.note >= 0)   /* (DEEP SCAN: hundreds of notes in a row; the other tests are short) */
                     out.send(i, Msg{{(uint8_t)(0xB0 | ((channel - 1) & 15)), 123, 0}});
+                /* three notes in a row at full scale: the input is too hot (chords, drive): pause instead of recording it */
+                if (s.note >= 0 && s.test != T_NOISE) {
+                    clipRun = stepPeak > 0.985f ? clipRun + 1 : 0;
+                    if (clipRun >= 3) {
+                        clipAlarm = true;
+                        paused = true;
+                        clipRun = 0;
+                    }
+                }
                 if (s.test == T_DANCHOR) {   /* (the reference patch: is the synth still there?) */
                     if (refPeak < -150.0f)
                         refPeak = peakSeen;
