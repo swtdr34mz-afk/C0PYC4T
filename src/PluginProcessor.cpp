@@ -607,12 +607,24 @@ juce::String CopycatProcessor::levelCheck()
     mapMode = false;
     presetMode = false;
     checking = true;
-    if (!runner.start(device, {nf, s}, channel.load(), timing())) {
+    std::vector<cc::Step> plan = {nf, s};
+    if (!device.isDrum()) {
+        /* then a chord, the filter open: four voices are far louder than one, and a DEEP SCAN plays chords - they
+           must not clip either */
+        cc::Step ch = s;
+        ch.chord = {55, 60, 64};
+        ch.velocity = 127;
+        if (device.ctl[cc::R_CUTOFF].used())
+            ch.sets.push_back({cc::R_CUTOFF, 1.0f});
+        ch.name = "LEVEL CHECK CHORD";
+        plan.push_back(ch);
+    }
+    if (!runner.start(device, plan, channel.load(), timing())) {
         checking = false;
         return "Could not start (the audio is not running?)";
     }
     wasRunning = true;
-    return "LEVEL CHECK: one note...";
+    return device.isDrum() ? "LEVEL CHECK: one hit..." : "LEVEL CHECK: one note, then a chord...";
 }
 
 juce::String CopycatProcessor::takeMessage()
@@ -679,6 +691,15 @@ void CopycatProcessor::messageThreadWork()
             }
             auto a = cc::analyse(cc::monoOf(meta), sr, meta, st, -90.0f);
             const int pk = (int)std::lround(a.peakDb);
+            if (!st.chord.empty()) {   /* (the chord, after the note: its headroom) */
+                if (a.peakDb > -1.0f)
+                    checkResult << ". A CHORD CLIPS (" << pk << " dB): turn the input gain down until a chord stays under -3 dB (about 6 dB less), or the chords of a DEEP SCAN are lost";
+                else if (!a.silent)
+                    checkResult << ". A chord: " << pk << " dB - fine";
+                message = checkResult;
+                checking = false;
+                continue;
+            }
             if (a.silent)
                 checkResult = "LEVEL CHECK: nothing heard. Is the synth's audio on this track's input, and its MIDI on channel " + juce::String(channel.load()) +
                               (outPort.isEmpty() ? " (through the DAW's MIDI out)?" : " (" + outPort + ")?");
@@ -703,6 +724,10 @@ void CopycatProcessor::messageThreadWork()
                 const auto pc = cc::patchCheck(cc::monoOf(meta), sr, meta, st.note);
                 if (pc.status == 1)
                     checkResult << ". Not a plain patch: " << juce::String(pc.why) << " - load an init patch (no LFO or mod on the pitch)";
+            }
+            if (meta.step + 1 < (int)runner.plan().size() && !a.silent) {   /* (a chord still to come) */
+                message = "LEVEL CHECK: a chord...";
+                continue;
             }
             message = checkResult;
             checking = false;
