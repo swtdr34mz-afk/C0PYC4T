@@ -5,6 +5,7 @@ The newest first. To release a new version: raise the number in VERSION and put 
 built into it, and the Discord post follows.
 
 ## 1.7.2
+- DEEP SCAN plays its chords at a lower MIDI volume (CC 7), so four voices don't clip the input; one note at full and at that volume measures by how much, and the package stores it (chordGainDb, each chord's volumeCC). Nothing to turn during the run.
 - LEVEL CHECK plays a chord after the note (filter open, full velocity) and warns when it clips: a DEEP SCAN's chords are far louder than one note and came in clipped.
 
 ## 1.7.1
