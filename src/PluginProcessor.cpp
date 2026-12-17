@@ -692,8 +692,9 @@ void CopycatProcessor::messageThreadWork()
             auto a = cc::analyse(cc::monoOf(meta), sr, meta, st, -90.0f);
             const int pk = (int)std::lround(a.peakDb);
             if (!st.chord.empty()) {   /* (the chord, after the note: its headroom) */
-                if (a.peakDb > -1.0f)
-                    checkResult << ". A CHORD CLIPS (" << pk << " dB): turn the input gain down until a chord stays under -3 dB (about 6 dB less), or the chords of a DEEP SCAN are lost";
+                if (a.peakDb > -6.0f)   /* (not GOOD: a chord needs room, drive and resonance add more) */
+                    checkResult = "LEVEL CHECK: A CHORD REACHES " + juce::String(pk) + " dB - too hot. Turn the input gain down about " +
+                                  juce::String(juce::jmax(3, pk + 9)) + " dB (a chord must stay under -6 dB), then LEVEL CHECK again";
                 else if (!a.silent)
                     checkResult << ". A chord: " << pk << " dB - fine";
                 message = checkResult;
@@ -704,9 +705,11 @@ void CopycatProcessor::messageThreadWork()
                 checkResult = "LEVEL CHECK: nothing heard. Is the synth's audio on this track's input, and its MIDI on channel " + juce::String(channel.load()) +
                               (outPort.isEmpty() ? " (through the DAW's MIDI out)?" : " (" + outPort + ")?");
             else if (a.peakDb > -1.0f)
-                checkResult = "LEVEL CHECK: " + juce::String(pk) + " dB - too loud, it clips. Turn the input gain down (best: -18 to -6 dB)";
-            else if (a.peakDb < -24.0f)
-                checkResult = "LEVEL CHECK: " + juce::String(pk) + " dB - quiet. First the synth's own volume all the way up, then the input gain (best: -18 to -6 dB)";
+                checkResult = "LEVEL CHECK: " + juce::String(pk) + " dB - too loud, it clips. Turn the input gain down (best: -24 to -14 dB, aim for -18)";
+            else if (a.peakDb > -12.0f)
+                checkResult = "LEVEL CHECK: " + juce::String(pk) + " dB - too hot: chords and drive get a lot louder later. Turn the input gain down (best: -24 to -14 dB, aim for -18)";
+            else if (a.peakDb < -30.0f)
+                checkResult = "LEVEL CHECK: " + juce::String(pk) + " dB - quiet. First the synth's own volume all the way up, then the input gain (best: -24 to -14 dB, aim for -18)";
             else
                 checkResult = "LEVEL CHECK: " + juce::String(pk) + " dB" + (device.isDrum() ? juce::String() : ", " + juce::String(a.f0, 1) + " Hz") + " - good";
             /* the noise floor against the note: fine from 50 dB below, a hint from 40 */

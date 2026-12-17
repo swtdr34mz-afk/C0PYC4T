@@ -1,3 +1,8 @@
+## 1.7.5
+- LEVEL CHECK aims lower: the test note now belongs between -24 and -14 dB (aim for -18), not -18 to -6. Chords, drive and resonance in a run get a lot louder than one plain note; the old band made them clip.
+- The chord in LEVEL CHECK must stay under -6 dB, or it is not GOOD (it says how much gain to take off).
+- A run pauses by itself when three notes in a row clip ("CLIPPING. Paused."): turn the gain down a little, then GO ON.
+
 ## 1.7.4
 - LEVEL CHECK says TOO MUCH NOISE (and not GOOD) when the input hums or hisses loudly without a note: a BOOST, PAD or Hi-Z switch on the interface, too much gain or a hum loop. It says what to check, so nobody records a whole run through the noise.
 

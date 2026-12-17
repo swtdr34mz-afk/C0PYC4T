@@ -203,11 +203,13 @@ public:
     {
         paused = p;
         if (!p)
-            quietAlarm = false;
+            quietAlarm = false, clipAlarm = false;
     }
     bool isPaused() const { return paused.load(); }
     /* the reference patch came back silent while the first one sounded: the run paused itself (the synth went quiet) */
     bool wentQuiet() const { return quietAlarm.load(); }
+    /* three notes in a row clipped: the run paused itself (input gain too high) */
+    bool clipStop() const { return clipAlarm.load(); }
 
     /* (audio thread) in: the synth's audio (1 or 2 channels) */
     void process(const float *const *in, int numChannels, int n, MidiSink &out);
@@ -256,7 +258,9 @@ private:
     double winSum = 0.0;
     double noiseAcc = 0.0;
     int64_t noiseN = 0;
-    std::atomic<bool> stopReq{false}, goReq{false}, skipReq{false}, paused{false}, quietAlarm{false};
+    std::atomic<bool> stopReq{false}, goReq{false}, skipReq{false}, paused{false}, quietAlarm{false}, clipAlarm{false};
+    float stepPeak = 0.0f;
+    int clipRun = 0;
     float refPeak = -200.0f;   /* (the first reference patch's peak) */
 };
 

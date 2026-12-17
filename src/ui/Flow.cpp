@@ -429,15 +429,15 @@ void Flow::paint(juce::Graphics &g)
         g.fillRoundedRectangle(bar, 4.0f);
         auto pos = [&](float d) { return bar.getX() + bar.getWidth() * juce::jlimit(0.0f, 1.0f, (d + 60.0f) / 60.0f); };
         g.setColour(CY.withAlpha(0.12f));
-        g.fillRect(juce::Rectangle<float>(pos(-18.0f), bar.getY(), pos(-6.0f) - pos(-18.0f), bar.getHeight()));
+        g.fillRect(juce::Rectangle<float>(pos(-24.0f), bar.getY(), pos(-14.0f) - pos(-24.0f), bar.getHeight()));
         if (db > -99.0f) {
-            const juce::Colour lc = db > -1.0f ? RED : (db >= -18.0f && db <= -6.0f ? CY : YEL);
+            const juce::Colour lc = db > -1.0f ? RED : (db >= -24.0f && db <= -14.0f ? CY : YEL);
             g.setColour(lc.withAlpha(0.9f));
             g.fillRoundedRectangle(juce::Rectangle<float>(bar.getX(), bar.getY() + 4.0f, pos(db) - bar.getX(), bar.getHeight() - 8.0f), 3.0f);
         }
         dotText(g, db > -99.0f ? juce::String((int)std::lround(db)) + " DB" : juce::String("- DB"), {bar.getX(), bar.getBottom() + 8.0f, bar.getWidth(), 14.0f}, 11.0f,
                 CY, juce::Justification::centredRight);
-        dotText(g, "BEST -18 TO -6", {bar.getX(), bar.getBottom() + 8.0f, bar.getWidth(), 14.0f}, 11.0f, DIMT, juce::Justification::centredLeft);
+        dotText(g, "BEST -24 TO -14", {bar.getX(), bar.getBottom() + 8.0f, bar.getWidth(), 14.0f}, 11.0f, DIMT, juce::Justification::centredLeft);
         /* the synth's own notes */
         const float ny = ly + 96.0f;
         dotText(g, "ON THE SYNTH", {X_L + 32.0f, ny, 200.0f, 14.0f}, 11.0f, DIMT, juce::Justification::centredLeft);
@@ -463,7 +463,7 @@ void Flow::paint(juce::Graphics &g)
         break;
     case 1:
         title = "Set the level";
-        text = "LEVEL CHECK plays one note. Turn your interface's gain until the bar sits in the lit band (-18 to -6 dB) and it says GOOD. Low? First turn the synth's own volume all the way up. It also measures the noise floor.";
+        text = "LEVEL CHECK plays one note. Turn your interface's gain until the bar sits in the lit band (-24 to -14 dB, aim for -18) and it says GOOD. Chords and drive get louder later, so leave room. Low? First turn the synth's own volume all the way up. It also measures the noise floor.";
         mainL = proc.checking.load() ? "LISTENING..." : "LEVEL CHECK";
         mainOn = !run;
         s2 = "NEXT";
@@ -538,8 +538,8 @@ void Flow::paint(juce::Graphics &g)
             g.setColour(CY.withAlpha(0.06f));
             g.fillRoundedRectangle(bar, 5.0f);
             g.setColour(CY.withAlpha(0.14f));
-            g.fillRect(juce::Rectangle<float>(pos(-18.0f), bar.getY(), pos(-6.0f) - pos(-18.0f), bar.getHeight()));
-            const juce::Colour lc = db > -1.0f ? RED : (db >= -18.0f && db <= -6.0f ? CY : YEL);
+            g.fillRect(juce::Rectangle<float>(pos(-24.0f), bar.getY(), pos(-14.0f) - pos(-24.0f), bar.getHeight()));
+            const juce::Colour lc = db > -1.0f ? RED : (db >= -24.0f && db <= -14.0f ? CY : YEL);
             if (db > -99.0f) {
                 g.setColour(lc.withAlpha(0.9f));
                 g.fillRoundedRectangle(juce::Rectangle<float>(bar.getX(), bar.getY() + 6.0f, pos(db) - bar.getX(), bar.getHeight() - 12.0f), 4.0f);
@@ -631,7 +631,12 @@ void Flow::paint(juce::Graphics &g)
                     juce::Justification::centredLeft);
             if (i >= 0 && i < (int)plan.size()) {
                 dotText(g, juce::String(plan[(size_t)i].name), {result.getX(), result.getY() + 64.0f, result.getWidth(), 22.0f}, 16.0f, CY, juce::Justification::centredLeft);
-                if (proc.runner.wentQuiet()) {
+                if (proc.runner.clipStop()) {
+                    g.setColour(RED.withAlpha(blink ? 1.0f : 0.7f));
+                    g.setFont(font(26.0f, true));
+                    g.drawFittedText("CLIPPING. Paused. Turn the input gain down a little (about 6 dB), then GO ON.",
+                                     result.withTrimmedTop(110.0f).withHeight(120.0f).toNearestInt(), juce::Justification::topLeft, 3, 0.9f);
+                } else if (proc.runner.wentQuiet()) {
                     g.setColour(YEL.withAlpha(blink ? 1.0f : 0.7f));
                     g.setFont(font(26.0f, true));
                     g.drawFittedText("NO SOUND FROM THE SYNTH. Paused. Check it (volume, cables), press a key on it, then GO ON.",

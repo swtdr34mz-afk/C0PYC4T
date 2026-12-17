@@ -1188,7 +1188,7 @@ void Panel::build()
         if (proc.waiting() && i >= 0 && i < (int)plan.size())
             return juce::String(plan[(size_t)i].prompt).toUpperCase() + ", THEN GO";
         if (proc.running() && i >= 0 && i < (int)plan.size())
-            return juce::String(i + 1) + " / " + juce::String(n) + "   " + juce::String(plan[(size_t)i].name) + (proc.runner.wentQuiet() ? "   (PAUSED: NO SOUND FROM THE SYNTH)" : proc.runner.isPaused() ? "   (PAUSED)" : "");
+            return juce::String(i + 1) + " / " + juce::String(n) + "   " + juce::String(plan[(size_t)i].name) + (proc.runner.clipStop() ? "   (PAUSED: CLIPPING - LESS INPUT GAIN)" : proc.runner.wentQuiet() ? "   (PAUSED: NO SOUND FROM THE SYNTH)" : proc.runner.isPaused() ? "   (PAUSED)" : "");
         if (proc.runner.state.load() == cc::Runner::DONE && proc.session != nullptr)
             return juce::String(proc.session->stopped.load() ? "STOPPED" : "DONE") + "   " + juce::String(proc.session->finished.load()) + " RECORDINGS";
         return juce::String("READY   ") + juce::String(proc.planSteps) + " STEPS, ABOUT " + minutes(proc.planSeconds);
