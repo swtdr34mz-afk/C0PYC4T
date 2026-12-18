@@ -1,4 +1,5 @@
 ## Unreleased
+- New synth: Arturia PolyBrute 12 (and PolyBrute 6) – its knobs by MIDI CC, measured through the Ladder filter. Its setup is shown when you pick it; run MAP CHECK first.
 
 ## 1.9
 - Expert view: the synth's settings before a step (and other long lines) wrap onto two or three lines in the RUN screen and under it, instead of being cut short

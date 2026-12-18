@@ -428,6 +428,38 @@ std::vector<Device> builtInDevices()
         v.push_back(d);
     }
     {
+        /* the Arturia PolyBrute 12 (and PolyBrute 6) as CC (the manual's 13.1 "MIDI Continuous Controller assignments").
+         * Measured through the LADDER filter (the Steiner closed by hand); its Disto is the drive. The VCF env amount is
+         * bipolar (64 = none). No CC for an LFO amount: the mod wheel, routed in the matrix to LFO 1 > VCO pitch */
+        Device d;
+        d.name = "ARTURIA POLYBRUTE 12";
+        d.notes = "On the PolyBrute: SETTINGS > MIDI: Enable CC on Knobs ON, Input Src USB, and its MIDI channel; use the port "
+                  "PolyBrute MIDI (not PolyBrute VST). Start from an init sound: VCO 1 saw only, VCO 1 into the LADDER filter only "
+                  "(Steiner off), Morph knob fully to A, effects and distortion off, no stereo / layer. Matrix: mod wheel to "
+                  "LFO 1 > VCO pitch. The waves by hand (saw / tri / square mix). MAP CHECK first.";
+        d.ctl[R_NOISE] = ccCtl(21, 0.0f);
+        d.ctl[R_CUTOFF] = ccCtl(25, 1.0f);
+        d.ctl[R_RESO] = ccCtl(87, 0.0f);
+        d.ctl[R_KEYTRACK] = ccCtl(71, 0.0f);
+        d.ctl[R_DRIVE] = ccCtl(85, 0.0f);
+        d.ctl[R_FENV_AMT] = ccCtl(26, 0.5f);
+        d.ctl[R_FENV_AMT].bipolar = true;
+        d.ctl[R_FENV_A] = ccCtl(102, 0.0f);
+        d.ctl[R_FENV_D] = ccCtl(103, 0.3f);
+        d.ctl[R_FENV_S] = ccCtl(28, 0.0f);
+        d.ctl[R_FENV_R] = ccCtl(104, 0.1f);
+        d.ctl[R_AMP_A] = ccCtl(105, 0.0f);
+        d.ctl[R_AMP_D] = ccCtl(106, 0.3f);
+        d.ctl[R_AMP_S] = ccCtl(29, 1.0f);
+        d.ctl[R_AMP_R] = ccCtl(107, 0.1f);
+        d.ctl[R_LFO_RATE] = ccCtl(91, 0.5f);
+        d.ctl[R_LFO_AMT] = ccCtl(1, 0.0f);
+        d.fixed = {{K_CC, 19, 0, "VCO 2 LEVEL: 0"},     {K_CC, 94, 0, "VCF ENV VELO: 0"}, {K_CC, 95, 0, "VCA ENV VELO: 0"},
+                   {K_CC, 5, 0, "GLIDE: 0"},            {K_CC, 13, 0, "MOD FX: 0"},       {K_CC, 31, 0, "DELAY LEVEL: 0"},
+                   {K_CC, 2, 0, "REVERB LEVEL: 0"},     {K_CC, 3, 0, "MORPH: A"}};
+        v.push_back(d);
+    }
+    {
         /* drum machines whose knobs take no MIDI: their notes; the knobs BY HAND (C0PYC4T says where to turn, then GO) */
         auto hand = [](const char *name) {
             DrumParam p;
