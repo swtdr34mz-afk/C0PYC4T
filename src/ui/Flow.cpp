@@ -601,7 +601,8 @@ void Flow::paint(juce::Graphics &g)
     } else if (step == 3) {
         if (!run) {
             const char *dn[4] = {"QUICK", "NORMAL", "FINE", "DEEP SCAN"};
-            const char *dd[4] = {"enough for most synths", "more steps", "the most detail, long", "knobs together, 35 min"};
+            const bool deepOk = cc::groupNeeds(proc.device, cc::G_DEEP).empty();
+            const char *dd[4] = {"enough for most synths", "more steps", "the most detail, long", deepOk ? "knobs together, 35 min" : "needs knobs by MIDI"};
             const bool deep = proc.value("deep") > 0.5f;
             const int cur = deep ? 3 : (int)proc.value("detail");
             for (int i = 0; i < 4; ++i) {
