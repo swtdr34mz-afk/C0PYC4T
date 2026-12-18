@@ -424,7 +424,8 @@ cc::Timing CopycatProcessor::timing() const
 
 std::vector<cc::Step> CopycatProcessor::previewPlan() const
 {
-    if (value("deep") > 0.5f && !device.isDrum())
+    /* (DEEP SCAN only where its knobs go by MIDI; a synth with knobs by hand records the normal tests instead) */
+    if (value("deep") > 0.5f && !device.isDrum() && cc::groupNeeds(device, cc::G_DEEP).empty())
         return cc::makeDeepPlan(device, (int)value("detail"), timing());
     std::array<bool, cc::kGroups> g{};
     for (int i = 0; i < cc::kTestGroups; ++i)
@@ -447,15 +448,17 @@ juce::String CopycatProcessor::start()
         return "Still writing the last recordings, a moment";
     auto plan = previewPlan();
     if (plan.size() <= 1)
-        return "No test can run: tell C0PYC4T at least the synth's CUTOFF (click its row, or LEARN)";
+        return "No test can run: tell C0PYC4T at least the synth's CUTOFF (click its row, or LEARN; BY HAND is fine too)";
     if (outPort.isNotEmpty() && !portOut.isOpen() && !portOut.use(outPort))
         return "The MIDI port " + outPort + " could not be opened (in use by the DAW?)";
     juce::String note;
+    if (value("deep") > 0.5f && !device.isDrum() && !cc::groupNeeds(device, cc::G_DEEP).empty())
+        note = ". DEEP SCAN needs the cutoff and more knobs by MIDI, here they are by hand: this is a normal run";
     if (!device.sysexInit.empty()) {
         if (outPort.isNotEmpty() && portOut.sendSysex(device.sysexInit))
-            note = " (basic program sent by SysEx)";
+            note += " (basic program sent by SysEx)";
         else
-            note = " (the SysEx program needs a MIDI port: load a basic program yourself)";
+            note += " (the SysEx program needs a MIDI port: load a basic program yourself)";
     }
     const auto t = timing();
     const auto route = outPort.isEmpty() ? juce::String("DAW MIDI out") : "port " + outPort;

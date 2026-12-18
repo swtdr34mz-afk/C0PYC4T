@@ -1124,7 +1124,7 @@ void Panel::build()
     deep->legend = "DEEP SCAN";
     deep->ledColour = col::GREEN;
     deep->lit = [this] { return proc.value("deep") > 0.5f ? 1.0f : 0.0f; };
-    deep->enabled = [this] { return !proc.running() && !proc.device.isDrum(); };
+    deep->enabled = [this] { return !proc.running() && !proc.device.isDrum() && cc::groupNeeds(proc.device, cc::G_DEEP).empty(); };
     deep->onDown = [this] {
         proc.setParam("deep", proc.value("deep") > 0.5f ? 0.0f : 1.0f);
         proc.deviceChanged();
