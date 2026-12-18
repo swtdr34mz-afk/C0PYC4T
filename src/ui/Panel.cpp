@@ -390,6 +390,7 @@ struct Panel::Lcd : juce::Component
     bool on = true;
     juce::Colour c = col::AMBER;
     float size1 = 17.0f, size2 = 15.0f;
+    bool wrap = false;   /* a first line too long for one row takes both rows */
     juce::Justification just = juce::Justification::centredLeft;
     juce::Image glass;
     float glassScale = 0.0f;
@@ -404,6 +405,13 @@ struct Panel::Lcd : juce::Component
         g.setColour(c.withAlpha(on ? 0.32f : 0.14f));
         g.drawRoundedRectangle(win, 5.0f, 1.0f);
         auto in = win.reduced(7.0f, 2.0f);
+        if (wrap && juce::GlyphArrangement::getStringWidth(lcdFont(size1), s1) * 0.78f > in.getWidth()) {
+            /* (too long for one line, as the synth's settings often are: two lines over the whole window) */
+            g.setFont(lcdFont(size1 * 0.86f));
+            g.setColour(c.withAlpha(on ? 1.0f : 0.38f));
+            g.drawFittedText(s1, in.toNearestInt(), just, 2, 0.75f);
+            return;
+        }
         const bool two = line2 || bar;
         auto r1 = two ? in.removeFromTop(in.getHeight() * 0.5f) : in;
         const float dimA = on ? 1.0f : 0.38f;
@@ -636,7 +644,6 @@ struct Panel::Screen : juce::Component
         const int si = proc.runner.stepIndex.load();
         const auto &plan = proc.runner.plan();
         const bool run = proc.running();
-        auto head = body.removeFromTop(26.0f);
         g.setFont(lcdFont(20.0f));
         g.setColour(col::AMBER);
         juce::String h;
@@ -648,7 +655,11 @@ struct Panel::Screen : juce::Component
             h = juce::String(si + 1) + " / " + juce::String((int)plan.size()) + "   " + juce::String(plan[(size_t)si].name);
         else
             h = "READY  " + juce::String::fromUTF8("\xc2\xb7") + "  " + proc.label.toUpperCase();
-        g.drawFittedText(h, head.toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
+        /* (a long prompt - the synth's settings - wraps onto up to three lines instead of being cut short) */
+        const float hw = juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), h);
+        const int hl = juce::jlimit(1, 3, (int)std::ceil(hw * 0.9f / juce::jmax(1.0f, body.getWidth())));
+        auto head = body.removeFromTop(26.0f + 22.0f * (float)(hl - 1));
+        g.drawFittedText(h, head.toNearestInt(), juce::Justification::centredLeft, hl, 0.8f);
         /* the input, the last two seconds */
         auto plot = body.removeFromTop(body.getHeight() * 0.48f).reduced(0.0f, 6.0f);
         g.setColour(juce::Colour(0xff1a2a30));
@@ -1180,6 +1191,7 @@ void Panel::build()
     screen = add<Screen>(proc, juce::Rectangle<float>(1046.0f, 48.0f, 488.0f, 462.0f));
     auto *stepL = add<Lcd>(juce::Rectangle<float>(1046.0f, 522.0f, 488.0f, 48.0f), next());
     stepL->size1 = 18.0f;
+    stepL->wrap = true;
     stepL->line1 = [this] {
         const int i = proc.runner.stepIndex.load(), n = proc.runner.stepsTotal.load();
         const auto &plan = proc.runner.plan();
