@@ -1,4 +1,6 @@
 ## Unreleased
+
+## 1.9
 - Expert view: the synth's settings before a step (and other long lines) wrap onto two or three lines in the RUN screen and under it, instead of being cut short
 
 ## 1.8
