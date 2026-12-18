@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 swtdr34mz (C0PYC4T · SWTD AUDIO) */
 #include "PluginProcessor.h"
+#include "SwtdGesture.h"
 #include "PluginEditor.h"
 #include <cmath>
 
@@ -114,9 +115,9 @@ void CopycatProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 void CopycatProcessor::setParam(const juce::String &id, float plain)
 {
     if (auto *p = param(id)) {
-        p->beginChangeGesture();
+        swtd::gestureBegin(p);
         p->setValueNotifyingHost(p->convertTo0to1(plain));
-        p->endChangeGesture();
+        swtd::gestureEnd(p);
     }
 }
 
