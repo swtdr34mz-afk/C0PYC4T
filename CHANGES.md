@@ -1,3 +1,6 @@
+## Unreleased
+- Windows: no longer needs the Visual C++ runtime installed – fixes the plugin not showing up in some DAWs (e.g. Ableton Live on Windows 10). <!-- no-announce -->
+
 ## 1.7.5
 - LEVEL CHECK aims lower: the test note now belongs between -24 and -14 dB (aim for -18), not -18 to -6. Chords, drive and resonance in a run get a lot louder than one plain note; the old band made them clip.
 - The chord in LEVEL CHECK must stay under -6 dB, or it is not GOOD (it says how much gain to take off).
