@@ -1,3 +1,6 @@
+## Unreleased
+- Expert view: the synth's settings before a step (and other long lines) wrap onto two or three lines in the RUN screen and under it, instead of being cut short
+
 ## 1.8
 - Synths whose knobs go by hand (Vermona PERfourMER and others): with DEEP SCAN switched on, START said "No test can run". DEEP SCAN needs the knobs by MIDI; on such a synth START now runs the normal tests and says so, and the DEEP SCAN button / tile shows "needs knobs by MIDI".
 - Windows: no longer needs the Visual C++ runtime installed – fixes the plugin not showing up in some DAWs (e.g. Ableton Live on Windows 10). <!-- no-announce -->
