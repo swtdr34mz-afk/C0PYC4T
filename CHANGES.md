@@ -1,4 +1,5 @@
-## Unreleased
+## 2.0
+- New synths: Sequential Prophet 12 (by NRPN), ASM Hydrasynth (by CC) and Sequential Prophet-5 / Prophet-10 rev 4 (by CC) – all knobs by MIDI, so DEEP SCAN works on them too. Their setup is shown when you pick one; run MAP CHECK first.
 - New synth: Arturia PolyBrute 12 (and PolyBrute 6) – its knobs by MIDI CC, measured through the Ladder filter. Its setup is shown when you pick it; run MAP CHECK first.
 
 ## 1.9
