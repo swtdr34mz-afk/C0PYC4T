@@ -460,6 +460,101 @@ std::vector<Device> builtInDevices()
         v.push_back(d);
     }
     {
+        /* the Sequential Prophet 12 (keyboard and module): layer A's NRPNs (the operation manual's parameter table).
+         * LPF 0..164, its env amount 0..254 (127 = none); LPF env 117-120, VCA env 106-109; Drive is the character
+         * section's. Not tried on a Prophet 12 yet: MAP CHECK first */
+        Device d;
+        d.name = "SEQUENTIAL PROPHET 12";
+        d.notes = "On the Prophet 12: GLOBALS > MIDI Param Rcv: NRPN, and its MIDI channel. Start from a basic program (layer A): "
+                  "osc 1 sawtooth, osc 2-4 off. LFO 1 destination: osc 1 pitch (by hand). The waves by hand. MAP CHECK first.";
+        d.ctl[R_CUTOFF] = nrpn(90, 164, 1.0f);
+        d.ctl[R_RESO] = nrpn(91, 127, 0.0f);
+        d.ctl[R_KEYTRACK] = nrpn(92, 127, 0.0f);
+        d.ctl[R_DRIVE] = nrpn(84, 127, 0.0f);
+        d.ctl[R_FENV_AMT] = nrpn(114, 254, 0.5f, true);
+        d.ctl[R_FENV_A] = nrpn(117, 127, 0.0f);
+        d.ctl[R_FENV_D] = nrpn(118, 127, 0.3f);
+        d.ctl[R_FENV_S] = nrpn(119, 127, 0.0f);
+        d.ctl[R_FENV_R] = nrpn(120, 127, 0.1f);
+        d.ctl[R_AMP_A] = nrpn(106, 127, 0.0f);
+        d.ctl[R_AMP_D] = nrpn(107, 127, 0.3f);
+        d.ctl[R_AMP_S] = nrpn(108, 127, 1.0f);
+        d.ctl[R_AMP_R] = nrpn(109, 127, 0.1f);
+        d.ctl[R_LFO_RATE] = nrpn(147, 255, 0.5f);
+        d.ctl[R_LFO_AMT] = nrpn(151, 127, 0.0f);
+        d.fixed = {{K_NRPN, 2, 127, "OSC 1 LEVEL: FULL"},  {K_NRPN, 20, 0, "OSC 2 LEVEL: 0"},     {K_NRPN, 38, 0, "OSC 3 LEVEL: 0"},
+                   {K_NRPN, 56, 0, "OSC 4 LEVEL: 0"},      {K_NRPN, 80, 0, "AIR: 0"},             {K_NRPN, 81, 0, "GIRTH: 0"},
+                   {K_NRPN, 82, 0, "HACK: 0"},             {K_NRPN, 83, 0, "DECIMATE: 0"},        {K_NRPN, 93, 1, "LPF: 4-POLE"},
+                   {K_NRPN, 94, 0, "HIGH-PASS: OPEN"},     {K_NRPN, 97, 127, "FEEDBACK: NONE"},   {K_NRPN, 103, 127, "VCA ENV AMOUNT: FULL"},
+                   {K_NRPN, 104, 0, "VCA VELOCITY: OFF"},  {K_NRPN, 115, 0, "LPF VELOCITY: OFF"}, {K_NRPN, 116, 0, "LPF ENV DELAY: 0"},
+                   {K_NRPN, 150, 0, "LFO 1 SHAPE: TRIANGLE"}, {K_NRPN, 190, 0, "DELAY 1: 0"},     {K_NRPN, 198, 0, "DELAY 2: 0"},
+                   {K_NRPN, 206, 0, "DELAY 3: 0"},         {K_NRPN, 214, 0, "DELAY 4: 0"},        {K_NRPN, 283, 0, "UNISON: OFF"},
+                   {K_NRPN, 74, 0, "GLIDE: OFF"},          {K_NRPN, 9, 0, "SLOP: 0"}};
+        v.push_back(d);
+    }
+    {
+        /* the ASM Hydrasynth (keyboard, Explorer, Deluxe, desktop): its CC chart. ENV 1 is wired to the filters, ENV 2 to
+         * the amp; filter 1's ENV 1 amount is bipolar (64 = none). LFO 1 to pitch through the mod matrix (by hand). Not
+         * tried on a Hydrasynth yet: MAP CHECK first */
+        Device d;
+        d.name = "ASM HYDRASYNTH";
+        d.notes = "On the Hydrasynth: SYSTEM SETUP > MIDI: Param TX/RX: CC, and its MIDI channel. Start from Init: osc 1 saw, "
+                  "filter 1 low-pass (ladder), filter 2 out of the way (open / off), mutators off. Mod matrix: LFO 1 > osc 1 pitch "
+                  "(by hand). The waves by hand. MAP CHECK first.";
+        d.ctl[R_NOISE] = ccCtl(3, 0.0f);
+        d.ctl[R_CUTOFF] = ccCtl(74, 1.0f);
+        d.ctl[R_RESO] = ccCtl(71, 0.0f);
+        d.ctl[R_KEYTRACK] = ccCtl(51, 0.5f);
+        d.ctl[R_DRIVE] = ccCtl(50, 0.0f);
+        d.ctl[R_FENV_AMT] = ccCtl(54, 0.5f);
+        d.ctl[R_FENV_AMT].bipolar = true;
+        d.ctl[R_FENV_A] = ccCtl(81, 0.0f);
+        d.ctl[R_FENV_D] = ccCtl(82, 0.3f);
+        d.ctl[R_FENV_S] = ccCtl(83, 0.0f);
+        d.ctl[R_FENV_R] = ccCtl(84, 0.1f);
+        d.ctl[R_AMP_A] = ccCtl(85, 0.0f);
+        d.ctl[R_AMP_D] = ccCtl(86, 0.3f);
+        d.ctl[R_AMP_S] = ccCtl(87, 1.0f);
+        d.ctl[R_AMP_R] = ccCtl(88, 0.1f);
+        d.ctl[R_LFO_RATE] = ccCtl(72, 0.5f);
+        d.ctl[R_LFO_AMT] = ccCtl(70, 0.0f);
+        d.fixed = {{K_CC, 46, 0, "OSC 2 VOL: 0"},     {K_CC, 48, 0, "OSC 3 VOL: 0"},    {K_CC, 9, 0, "RING MOD VOL: 0"},
+                   {K_CC, 31, 0, "MUTATOR 1 MIX: 0"}, {K_CC, 35, 0, "MUTATOR 2 MIX: 0"}, {K_CC, 39, 0, "MUTATOR 3 MIX: 0"},
+                   {K_CC, 42, 0, "MUTATOR 4 MIX: 0"}, {K_CC, 93, 0, "PRE-FX MIX: 0"},    {K_CC, 94, 0, "POST-FX MIX: 0"},
+                   {K_CC, 92, 0, "DELAY MIX: 0"},     {K_CC, 91, 0, "REVERB MIX: 0"},    {K_CC, 66, 0, "GLIDE: OFF"}};
+        v.push_back(d);
+    }
+    {
+        /* the Sequential Prophet-5 / Prophet-10 (rev 4): their CCs (values 0..120, switches 0..1, keyboard 0..2).
+         * Wheel mod / LFO destination by hand. Not tried on a Prophet-5 / -10 yet: MAP CHECK first */
+        auto p5 = [](int n, float base, int hi = 120) { Control c = ccCtl(n, base); c.hi = hi; return c; };
+        Device d;
+        d.name = "SEQUENTIAL PROPHET-5 / PROPHET-10";
+        d.notes = "On the Prophet-5 / -10 (rev 4): GLOBALS > Param Rcv: CC, and its MIDI channel. Start from a basic program: "
+                  "osc A saw only, filter rev of your choice (it stays as you set it), poly mod off. Wheel mod: LFO triangle to "
+                  "osc A frequency, source mix to LFO (by hand); C0PYC4T sets the LFO initial amount. MAP CHECK first.";
+        d.ctl[R_NOISE] = p5(29, 0.0f);
+        d.ctl[R_CUTOFF] = p5(73, 1.0f);
+        d.ctl[R_RESO] = p5(31, 0.0f);
+        d.ctl[R_KEYTRACK] = p5(35, 0.0f, 2);
+        d.ctl[R_FENV_AMT] = p5(89, 0.0f);
+        d.ctl[R_FENV_A] = p5(103, 0.0f);
+        d.ctl[R_FENV_D] = p5(105, 0.3f);
+        d.ctl[R_FENV_S] = p5(107, 0.0f);
+        d.ctl[R_FENV_R] = p5(109, 0.1f);
+        d.ctl[R_AMP_A] = p5(104, 0.0f);
+        d.ctl[R_AMP_D] = p5(106, 0.3f);
+        d.ctl[R_AMP_S] = p5(108, 1.0f);
+        d.ctl[R_AMP_R] = p5(110, 0.1f);
+        d.ctl[R_LFO_RATE] = p5(46, 0.5f);
+        d.ctl[R_LFO_AMT] = p5(47, 0.0f);
+        d.fixed = {{K_CC, 27, 120, "OSC A LEVEL: FULL"},  {K_CC, 28, 0, "OSC B LEVEL: 0"},          {K_CC, 15, 1, "OSC A SAW: ON"},
+                   {K_CC, 20, 0, "OSC A SQUARE: OFF"},    {K_CC, 63, 0, "POLY MOD > FILTER: OFF"},  {K_CC, 61, 0, "POLY MOD > FREQ A: OFF"},
+                   {K_CC, 62, 0, "POLY MOD > PW: OFF"},   {K_CC, 90, 0, "FILTER ENV VELOCITY: OFF"}, {K_CC, 102, 0, "AMP ENV VELOCITY: OFF"},
+                   {K_CC, 26, 0, "GLIDE: 0"},             {K_CC, 112, 0, "UNISON: OFF"}};
+        v.push_back(d);
+    }
+    {
         /* drum machines whose knobs take no MIDI: their notes; the knobs BY HAND (C0PYC4T says where to turn, then GO) */
         auto hand = [](const char *name) {
             DrumParam p;
