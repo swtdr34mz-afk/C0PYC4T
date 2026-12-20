@@ -160,6 +160,7 @@ private:
     juce::ThreadPool worker{1};
     juce::String message;
     bool checkMode = false, wasRunning = false, mapMode = false;
+    bool mapPassed = false, startAfterMap = false;   /* (START runs MAP CHECK first; a pass lets the run follow) */
     /* PATCH CHECK: the run's first plain notes (WAVE, FILTER REFERENCE) must hold their pitch, or the synth is not on a
        plain patch and the run stops (START again right after: runs without it) */
     int patchChecked = 0, patchBad = 0;

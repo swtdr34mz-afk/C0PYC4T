@@ -448,6 +448,13 @@ juce::String CopycatProcessor::start()
     if (session != nullptr && session->pending.load() > 0)
         return "Still writing the last recordings, a moment";
     auto plan = previewPlan();
+    if (plan.size() > 1 && !mapPassed && !cc::makeMapCheckPlan(device, timing()).empty()) {
+        /* first: does every knob reach the synth? (a whole run of recordings where the filter never moved is useless) */
+        auto m = mapCheck();
+        startAfterMap = mapping.load();
+        return startAfterMap ? m + " Then the run starts by itself." : m;
+    }
+    mapPassed = false;
     if (plan.size() <= 1)
         return "No test can run: tell C0PYC4T at least the synth's CUTOFF (click its row, or LEARN; BY HAND is fine too)";
     if (outPort.isNotEmpty() && !portOut.isOpen() && !portOut.use(outPort))
@@ -577,6 +584,14 @@ void CopycatProcessor::finishMapCheck()
     mapBad = bad;
     mapReportSerial++;
     message = bad == 0 && !stopped ? "MAP CHECK: all good" : "MAP CHECK: " + juce::String(bad) + " to look at";
+    mapPassed = bad == 0 && !stopped;
+    if (startAfterMap) {
+        startAfterMap = false;
+        if (mapPassed)
+            message = "MAP CHECK: all good. " + start();
+        else if (!stopped)
+            message = "START held: " + juce::String(bad) + " control(s) don't reach the synth - fix them (see the MAP CHECK report), then START again";
+    }
 }
 
 juce::String CopycatProcessor::levelCheck()

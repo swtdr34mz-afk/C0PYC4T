@@ -1,4 +1,5 @@
 ## Unreleased
+- START now runs MAP CHECK first: when a knob doesn't reach the synth (wrong MIDI channel, the synth not receiving CC/NRPN), the run is held with the report instead of recording an hour of takes where nothing changed. All good: the run starts by itself
 - Fix: knobs and the mouse wheel send the DAW one clean automation move each (no stuck touch, no jagged curve); trackpad scrolling no longer races; the phone remote keeps the order of quick moves. <!-- no-announce -->
 
 ## 2.0
