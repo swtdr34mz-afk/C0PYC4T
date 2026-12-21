@@ -1,4 +1,5 @@
 ## Unreleased
+- New synth: Elektron Digitone II (by CC) – its filter, envelopes and drive like any synth, and a MACHINE SCAN in DEEP SCAN: all four machines (FM TONE, FM DRUM, WAVETONE, SWARMER), each knob of their SYN pages in steps, every algorithm and switch value, knob pairs on a grid and random patches. The machine is picked by hand on the synth: C0PYC4T stops before each one and waits for GO.
 - Fix: knobs and the mouse wheel send the DAW one clean automation move each (no stuck touch, no jagged curve); trackpad scrolling no longer races; the phone remote keeps the order of quick moves. <!-- no-announce -->
 
 ## 2.0

@@ -76,6 +76,20 @@ struct DrumVoice {
     int note = 36;
     std::vector<DrumParam> params;
 };
+/* a synth whose sound engine has MACHINES (the Digitone II: FM TONE, FM DRUM, WAVETONE, SWARMER): each with its own
+ * knobs on the same CCs. A machine is picked by hand (prompt), its knobs measured one by one, in pairs and at random */
+struct MachineParam {
+    std::string name;             /* "RATIO A" */
+    Control ctl;                  /* (its base: where it rests) */
+    int steps = 0;                /* > 1: a switch with that many values (raw lo .. lo + steps - 1), all of them measured */
+};
+struct SynthMachine {
+    std::string name;             /* "FM TONE" */
+    std::string prompt;           /* how to pick it on the synth */
+    bool drum = false;            /* (short hits instead of held notes) */
+    std::vector<MachineParam> params;
+    std::vector<std::pair<int, int>> pairs;   /* knobs that act on each other: measured on a grid */
+};
 struct Device {
     std::string name = "GENERIC CC";
     std::string notes;            /* what the user should know (global settings on the synth) */
@@ -85,6 +99,7 @@ struct Device {
     std::vector<Fixed> mute;      /* (optional) what silences the oscillators: the filter's self-oscillation, measured on nothing */
     std::vector<uint8_t> sysexInit;   /* (sent once at the start, if any: a complete basic program) */
     std::vector<DrumVoice> drums;     /* a drum machine: its voices (then the tests are HITS, KNOBS, REPEAT) */
+    std::vector<SynthMachine> machines;   /* (a synth with machines: DEEP SCAN measures them, MACHINE SCAN) */
     bool isDrum() const { return !drums.empty(); }
     int sawIndex() const;         /* the wave the filter is measured with: the one named SAW, else the first */
 };
@@ -105,7 +120,8 @@ std::string groupNeeds(const Device &d, int g);
 enum Test { T_NOISE, T_WAVE, T_FREF, T_FILTER, T_FNOISE_REF, T_FNOISE, T_SWEEP, T_KEYTRACK, T_FENV_D, T_FENV_A, T_AMP_A, T_AMP_D, T_AMP_R, T_LFO, T_VELO, T_DRIFT, T_DRIVE,
            T_DHIT, T_DREP, T_DPITCH, T_DDECAY, T_DTONE, T_MCHECK,
            T_PRESET, T_SELFOSC,
-           T_DPAIR, T_DRAND, T_DPOLY, T_DMOVE, T_DANCHOR };   /* (DEEP SCAN: two knobs on a grid, every knob at random, a random patch as a chord, two knobs moving, the reference patch again) */   /* (drums: a hit at a velocity, a repeat, a knob as pitch / length / tone; PRESETS: a stored patch as it is) */
+           T_DPAIR, T_DRAND, T_DPOLY, T_DMOVE, T_DANCHOR,
+           T_MSELECT, T_MREF, T_MKNOB, T_MPAIR, T_MRAND };   /* (MACHINE SCAN: a machine picked, its reference notes, one knob, two on a grid, all at random) */   /* (DEEP SCAN: two knobs on a grid, every knob at random, a random patch as a chord, two knobs moving, the reference patch again) */   /* (drums: a hit at a velocity, a repeat, a knob as pitch / length / tone; PRESETS: a stored patch as it is) */
 enum Until { U_FIXED, U_PLATEAU, U_SILENCE };
 enum Detail { D_QUICK, D_NORMAL, D_FINE };
 
@@ -126,7 +142,8 @@ struct Step {
     float sweepFrom = 0.0f, sweepTo = 1.0f;
     float x = 0.0f, y = 0.0f;     /* the varied values (for the curves): the knob, a second one (resonance) */
     int voice = -1;               /* (drums) the voice; its knobs at their base, but those in dsets */
-    std::vector<Set> dsets;       /* (drums: role = the voice's knob index) */
+    int machine = -1;             /* (MACHINE SCAN) the machine; its knobs at their base, but those in dsets */
+    std::vector<Set> dsets;       /* (drums, machines: role = the voice's / machine's knob index) */
     bool manual = false;          /* a knob to be turned by hand first: waits for GO */
     bool mute = false;            /* the device's mute messages first (no oscillator: only what the filter makes itself) */
     std::string prompt;           /* (what to turn, by hand) */
@@ -158,7 +175,9 @@ std::vector<Step> makePlan(const Device &d, const std::array<bool, kGroups> &gro
  * and high notes), a few hundred patches with every knob at a random position at once (a Latin hypercube, the same for
  * every run of a device: seeded by its name; every tenth one kept back as a check), some of them as chords, two knobs
  * moving at different speeds on a held note, and the same reference patch every 30 steps (how the synth drifts).
- * Only knobs sent by MIDI; the LFO stays where it rests. */
+ * Only knobs sent by MIDI; the LFO stays where it rests.
+ * A synth with MACHINES gets the MACHINE SCAN instead: per machine (picked by hand) reference notes, every knob in
+ * steps (a switch: every value), its pairs on a grid and patches with every knob at random (every tenth kept back). */
 std::vector<Step> makeDeepPlan(const Device &d, int detail, const Timing &t);
 uint32_t deepSeed(const Device &d);
 /* how long a plan takes, about (seconds; steps that wait for the sound: their likely length) */

@@ -466,7 +466,7 @@ juce::String CopycatProcessor::start()
     session = std::make_shared<ccp::Session>(device, plan, t, (int)value("detail"), sr, channel.load(), label, route, JucePlugin_VersionString);
     checkMode = false, mapMode = false, presetMode = false;
     patchChecked = patchBad = 0;
-    patchSkip = patchSkipNext || device.isDrum();
+    patchSkip = patchSkipNext || device.isDrum() || !device.machines.empty();   /* (an FM machine rarely sits on the note) */
     patchSkipNext = false;
     patchStopMsg.clear();
     if (!runner.start(device, plan, channel.load(), t)) {
