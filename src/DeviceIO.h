@@ -118,6 +118,31 @@ inline juce::var deviceToVar(const cc::Device &d)
         }
         o->setProperty("drums", dr);
     }
+    if (!d.machines.empty()) {
+        juce::Array<juce::var> ms;
+        for (auto &m : d.machines) {
+            auto *x = new juce::DynamicObject();
+            x->setProperty("name", juce::String(m.name));
+            x->setProperty("prompt", juce::String(m.prompt));
+            if (m.drum)
+                x->setProperty("drum", true);
+            juce::Array<juce::var> ps;
+            for (auto &p : m.params) {
+                auto pv = controlToVar(p.ctl);
+                pv.getDynamicObject()->setProperty("name", juce::String(p.name));
+                if (p.steps > 1)
+                    pv.getDynamicObject()->setProperty("steps", p.steps);
+                ps.add(pv);
+            }
+            x->setProperty("knobs", ps);
+            juce::Array<juce::var> prs;
+            for (auto &pr : m.pairs)
+                prs.add(juce::String(pr.first) + "," + juce::String(pr.second));
+            x->setProperty("pairs", prs);
+            ms.add(juce::var(x));
+        }
+        o->setProperty("machines", ms);
+    }
     if (!d.sysexInit.empty())
         o->setProperty("sysex", juce::String::toHexString(d.sysexInit.data(), (int)d.sysexInit.size()));
     return juce::var(o);
@@ -162,6 +187,29 @@ inline bool deviceFromVar(const juce::var &v, cc::Device &d)
                         dv.params.push_back(dp);
                 }
             d.drums.push_back(dv);
+        }
+    if (auto *ms = v.getProperty("machines", {}).getArray())
+        for (auto &x : *ms) {
+            cc::SynthMachine m;
+            m.name = x.getProperty("name", "MACHINE").toString().toUpperCase().substring(0, 24).toStdString();
+            m.prompt = x.getProperty("prompt", "").toString().toStdString();
+            m.drum = (bool)x.getProperty("drum", false);
+            if (auto *ps = x.getProperty("knobs", {}).getArray())
+                for (auto &p : *ps) {
+                    cc::MachineParam mp;
+                    mp.name = p.getProperty("name", "KNOB").toString().toUpperCase().substring(0, 16).toStdString();
+                    controlFromVar(p, mp.ctl);
+                    mp.steps = juce::jlimit(0, 128, (int)p.getProperty("steps", 0));
+                    m.params.push_back(mp);
+                }
+            if (auto *prs = x.getProperty("pairs", {}).getArray())
+                for (auto &pr : *prs) {
+                    const int a = pr.toString().upToFirstOccurrenceOf(",", false, false).getIntValue();
+                    const int b = pr.toString().fromFirstOccurrenceOf(",", false, false).getIntValue();
+                    if (a >= 0 && b >= 0 && a < (int)m.params.size() && b < (int)m.params.size() && a != b)
+                        m.pairs.push_back({a, b});
+                }
+            d.machines.push_back(m);
         }
     if (auto *w = v.getProperty("waves", {}).getArray())
         for (auto &x : *w)
