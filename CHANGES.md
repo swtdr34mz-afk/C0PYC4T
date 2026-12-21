@@ -1,4 +1,5 @@
 ## Unreleased
+- JOB: PRESETS > LOAD JOB loads a recording job (.c0job) - the sounds it names, each by program change or loaded by hand with a prompt and GO, each played as the job asks (single notes, chords, drum hits, short plucks, own notes). Everything ends up in one ZIP with the job in it, so every recording keeps its sound's name. An example is in docs/example.c0job.
 
 ## 2.2
 - Elektron Digitone II: its stepped knobs (the FM ratios, FM DRUM ALGO / waves / ratios, WAVETONE waves and tables, SWARMER MAIN OCT) are now recorded at every MIDI value - the DN2 takes them as the step's number, so the old sweep mostly sat on the last ratio. The rest of a ratio is now a real one (1). The DEEP SCAN takes longer (NORMAL about 3 h 50 min).

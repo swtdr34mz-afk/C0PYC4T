@@ -3090,6 +3090,75 @@ std::vector<Step> makePresetPlan(int first, int count, int bank, const Timing &t
     return plan;
 }
 
+std::vector<JobTake> jobTakesNamed(const std::string &name)
+{
+    std::vector<JobTake> out;
+    auto up = name;
+    for (auto &c : up) c = (char)std::toupper((unsigned char)c);
+    auto from = [&](const PresetTake &k) { JobTake j; j.name = k.name, j.notes = k.notes, j.velocity = k.velocity; out.push_back(j); };
+    if (up == "ALL") {
+        for (auto &k : presetTakes()) from(k);
+    } else if (up == "DRUM") {   /* (a drum sound: its own note, soft, middle, hard, short) */
+        for (int v : {40, 90, 127}) {
+            JobTake j;
+            j.name = "HIT V" + std::to_string(v), j.notes = {60}, j.velocity = v, j.holdS = 0.1f;
+            out.push_back(j);
+        }
+    } else if (up == "SHORT") {   /* (a pluck, a stab: let go at once, the tail rings) */
+        for (int n : {36, 48, 60}) {
+            JobTake j;
+            j.name = "SHORT " + std::string(n == 36 ? "C2" : n == 48 ? "C3" : "C4"), j.notes = {n}, j.velocity = 100, j.holdS = 0.15f;
+            out.push_back(j);
+        }
+    } else {
+        for (auto &k : presetTakes())
+            if (up == k.name) from(k);
+    }
+    return out;
+}
+
+std::vector<Step> makeJobPlan(const std::vector<JobItem> &items, const Timing &t)
+{
+    std::vector<Step> plan;
+    Step nf;
+    nf.test = T_NOISE, nf.group = -1, nf.name = "NOISE FLOOR", nf.note = -1, nf.keepPatch = true;
+    nf.holdS = 0.5f, nf.tailS = 0.0f;
+    plan.push_back(nf);
+    const float hold = std::clamp(2.5f * t.holdScale, 0.5f, 20.0f);
+    const float tail = std::max(1.0f, t.maxTailS);
+    int idx = 0;
+    for (auto &it : items) {
+        auto takes = it.takes;
+        if (takes.empty())
+            takes = jobTakesNamed("ALL");
+        bool firstStep = true;
+        for (auto &k : takes) {
+            if (k.notes.empty())
+                continue;
+            Step s;
+            s.test = T_PRESET, s.group = -1, s.keepPatch = true;
+            s.program = firstStep ? std::clamp(it.program, -1, 127) : -1, s.bank = it.bank;
+            s.note = std::clamp(k.notes.front(), 0, 127);
+            for (size_t i = 1; i < k.notes.size(); ++i) s.chord.push_back(std::clamp(k.notes[i], 0, 127));
+            s.velocity = std::clamp(k.velocity, 1, 127);
+            s.holdS = k.holdS >= 0.0f ? std::clamp(k.holdS, 0.02f, 20.0f) : hold, s.holdUntil = U_FIXED;
+            s.tailS = tail, s.tailUntil = U_SILENCE;
+            s.settleS = firstStep ? std::max(1.0f, t.settleS) : t.settleS;
+            s.firstOfPreset = firstStep && it.program >= 0;
+            if (firstStep && it.program < 0) {   /* (loaded by hand: wait for GO) */
+                s.manual = true;
+                s.prompt = it.prompt.empty() ? "Load " + it.label : it.prompt;
+            }
+            s.x = (float)idx;
+            s.name = it.label + " " + k.name;
+            plan.push_back(s);
+            firstStep = false;
+        }
+        ++idx;
+    }
+    return plan;
+}
+
 const char *dumpName(int k)
 {
     static const char *n[kDumpKinds] = {"NO DUMP", "PROPHET REV2", "PROPHET 6", "TRIGON-6", "OWN (HEX)"};
