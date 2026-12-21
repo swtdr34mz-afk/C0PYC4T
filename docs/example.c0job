@@ -1,0 +1,13 @@
+{
+  "job": "EXAMPLE",
+  "synth": "any",
+  "note": "A recording job: the sounds named here, one after the other, packed as one ZIP with this file in it.",
+  "takes": ["C2 LOW", "C3 MID", "C3 SOFT", "C3 HARD", "C MAJOR"],
+  "sounds": [
+    {"name": "PROGRAM 1", "program": 0},
+    {"name": "PROGRAM 2", "program": 1, "bank": 0},
+    {"name": "A031 TUBEN", "load": "Track 1: load the sound A031 TUBEN"},
+    {"name": "KICK", "load": "Load the kick on the track C0PYC4T plays", "takes": ["DRUM"]},
+    {"name": "PLUCK", "program": 5, "takes": ["SHORT", {"name": "LOW E", "notes": [28], "velocity": 90, "hold": 1.5}]}
+  ]
+}

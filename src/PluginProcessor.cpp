@@ -486,6 +486,104 @@ void CopycatProcessor::stop()
         session->stopped = true;
 }
 
+juce::String CopycatProcessor::parseJob(const juce::String &json, std::vector<cc::JobItem> &items, juce::String &name)
+{
+    /* {"job": "DIGGATONI SWARMER", "synth": "Digitone II", "note": "...",
+        "takes": ["ALL"],                                   (the default for every sound; optional)
+        "sounds": [{"name": "A031 TUBEN", "load": "Track 1: load sound A031", "takes": ["C2 LOW", "C MAJOR"]},
+                   {"name": "PROG 5", "program": 4, "bank": 0},
+                   {"name": "KICK", "takes": ["DRUM"]},
+                   {"name": "OWN", "takes": [{"name": "LOW E", "notes": [28], "velocity": 90, "hold": 1.5}]}]} */
+    items.clear();
+    const auto v = juce::JSON::parse(json);
+    if (!v.isObject())
+        return "JOB: not a C0PYC4T job file";
+    name = v.getProperty("job", "JOB").toString();
+    auto takesOf = [](const juce::var &t, std::vector<cc::JobTake> &out) -> juce::String {
+        if (!t.isArray())
+            return {};
+        for (auto &e : *t.getArray()) {
+            if (e.isString()) {
+                auto add = cc::jobTakesNamed(e.toString().toUpperCase().toStdString());
+                if (add.empty())
+                    return "JOB: unknown take \"" + e.toString() + "\"";
+                out.insert(out.end(), add.begin(), add.end());
+            } else if (e.isObject()) {
+                cc::JobTake k;
+                k.name = e.getProperty("name", "TAKE").toString().toUpperCase().toStdString();
+                if (auto *n = e.getProperty("notes", {}).getArray())
+                    for (auto &x : *n) k.notes.push_back((int)x);
+                k.velocity = (int)e.getProperty("velocity", 100);
+                k.holdS = (float)(double)e.getProperty("hold", -1.0);
+                if (k.notes.empty())
+                    return "JOB: the take \"" + juce::String(k.name) + "\" has no notes";
+                out.push_back(k);
+            }
+        }
+        return {};
+    };
+    std::vector<cc::JobTake> deflt;
+    if (auto e = takesOf(v.getProperty("takes", {}), deflt); e.isNotEmpty())
+        return e;
+    auto *arr = v.getProperty("sounds", {}).getArray();
+    if (arr == nullptr || arr->isEmpty())
+        return "JOB: no sounds in it";
+    for (auto &e : *arr) {
+        cc::JobItem it;
+        it.label = e.getProperty("name", "SOUND " + juce::String(items.size() + 1)).toString().toUpperCase().toStdString();
+        it.prompt = e.getProperty("load", "").toString().toStdString();
+        it.program = e.hasProperty("program") ? juce::jlimit(0, 127, (int)e.getProperty("program", 0)) : -1;
+        it.bank = e.hasProperty("bank") ? juce::jlimit(0, 127, (int)e.getProperty("bank", 0)) : -1;
+        if (auto err = takesOf(e.getProperty("takes", {}), it.takes); err.isNotEmpty())
+            return err;
+        if (it.takes.empty())
+            it.takes = deflt;
+        items.push_back(it);
+    }
+    return {};
+}
+
+juce::String CopycatProcessor::job(const juce::File &f)
+{
+    if (running())
+        return "Already running";
+    if (session != nullptr && session->pending.load() > 0)
+        return "Still writing the last recordings, a moment";
+    const auto text = f.loadFileAsString();
+    std::vector<cc::JobItem> items;
+    juce::String name;
+    if (auto err = parseJob(text, items, name); err.isNotEmpty())
+        return err;
+    if (outPort.isNotEmpty() && !portOut.isOpen() && !portOut.use(outPort))
+        return "The MIDI port " + outPort + " could not be opened (in use by the DAW?)";
+    const auto t = timing();
+    auto plan = cc::makeJobPlan(items, t);
+    const auto route = outPort.isEmpty() ? juce::String("DAW MIDI out") : "port " + outPort;
+    auto dev = device;
+    dev.name = "JOB";
+    session = std::make_shared<ccp::Session>(dev, plan, t, (int)value("detail"), sr, channel.load(), label.isNotEmpty() ? label : name, route, JucePlugin_VersionString);
+    session->presets = true;
+    session->jobText = text, session->jobName = name;
+    {
+        const juce::ScopedLock sl(sysexLock);
+        sysexIn.clear();
+    }
+    presetDump = cc::DUMP_NONE;
+    dumpsGot = 0, lastDumpStep = -1, presetProg = -1;
+    checkMode = false, mapMode = false;
+    presetMode = true;
+    if (!runner.start(dev, plan, channel.load(), t)) {
+        presetMode = false;
+        session.reset();
+        return "Could not start (the audio is not running?)";
+    }
+    wasRunning = true;
+    int byHand = 0;
+    for (auto &it : items) byHand += it.program < 0 ? 1 : 0;
+    return "JOB " + name + ": " + juce::String((int)items.size()) + " sounds, about " + timeText(cc::estimateSeconds(plan, t)) +
+           (byHand > 0 ? ". " + juce::String(byHand) + " loaded by hand: load each, then GO" : juce::String());
+}
+
 juce::String CopycatProcessor::presets(int first, int count, int bank, int dump, const juce::String &hex)
 {
     if (running())

@@ -364,6 +364,24 @@ struct PresetTake {
 const std::vector<PresetTake> &presetTakes();
 std::vector<Step> makePresetPlan(int first, int count, int bank, const Timing &t);
 
+/* JOB: a recording job written for C0PYC4T (a .c0job file): named sounds, each loaded by a program change or, where
+ * the synth can't (a sound from a pool, a drum kit), by hand with a prompt and GO; each played as the takes asked for
+ * (names from presetTakes(), "DRUM" hits, or own notes). The package keeps the job, so every recording has its name. */
+struct JobTake {
+    std::string name;
+    std::vector<int> notes;
+    int velocity = 100;
+    float holdS = -1.0f;          /* (< 0: the run's hold) */
+};
+struct JobItem {
+    std::string label;            /* "A031 TUBEN" */
+    std::string prompt;           /* (by hand) what to load; empty: "Load <label>" */
+    int program = -1, bank = -1;  /* program >= 0: sent, no GO needed */
+    std::vector<JobTake> takes;   /* empty: all of presetTakes() */
+};
+std::vector<JobTake> jobTakesNamed(const std::string &name);   /* "C2 LOW", "ALL", "DRUM", "SHORT": the takes; unknown: none */
+std::vector<Step> makeJobPlan(const std::vector<JobItem> &items, const Timing &t);
+
 /* SysEx dump requests the synths answer with the loaded program's data (Sequential: its edit buffer; own hex: BB, PP
  * filled in with the bank and program); none or a bad template: empty */
 enum DumpKind { DUMP_NONE, DUMP_REV2, DUMP_PROPHET6, DUMP_TRIGON6, DUMP_CUSTOM, kDumpKinds };

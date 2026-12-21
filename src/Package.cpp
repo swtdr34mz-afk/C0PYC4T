@@ -655,6 +655,8 @@ juce::File Session::pack()
                 dir.getChildFile((p.first < 0 ? juce::String("unknown") : "program " + juce::String(p.first).paddedLeft('0', 3)) + ".syx").replaceWithData(p.second.getData(), p.second.getSize());
         }
     }
+    if (jobText.isNotEmpty())
+        folder.getChildFile("job.c0job").replaceWithText(jobText);
     folder.getChildFile("profile.json").replaceWithText(juce::JSON::toString(toJson(), false));
     folder.getChildFile("report.html").replaceWithText(reportHtml());
     juce::String readme;
@@ -664,6 +666,7 @@ juce::File Session::pack()
            << "  wav/          every recording, numbered as the test steps\n"
            << "  profile.json  the device, what every step set on the synth, and what was measured\n"
            << "  report.html   the curves - open it in a browser\n"
+           << (jobName.isNotEmpty() ? "  job.c0job     the job (" + jobName + "): which sound each recording is\n" : juce::String())
            << (presets ? "  (PRESETS: the synth's own patches, each as single notes, two velocities and chords; sysex/ holds the patches' data, if the synth sent it)\n" : "")
            << "\n"
            << "Send the ZIP next to this folder to swtdr34mz on the Discord (https://discord.gg/38wPnGZb7):\n"

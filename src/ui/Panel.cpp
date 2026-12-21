@@ -1425,7 +1425,8 @@ void Panel::presetsDialog()
                                                  "The synth's own patches, as they are: each one as low and middle notes, soft and hard, and three chords "
                                                  "(about 40 s a patch). Nothing on the synth is changed.\n"
                                                  "BANK empty: choose the bank on the synth first. With a SysEx dump C0PYC4T also asks for each patch's data "
-                                                 "(needs SYNTH MIDI OUT and MIDI IN on ports).",
+                                                 "(needs SYNTH MIDI OUT and MIDI IN on ports).\n"
+                                                 "LOAD JOB: a job file sent to you (.c0job): the sounds it names, one after the other, packed as one ZIP.",
                                                  juce::MessageBoxIconType::NoIcon);
     dialog->addTextEditor("first", juce::String(proc.presetFirst), "First program (0 = the bank's first):");
     dialog->addTextEditor("count", juce::String(proc.presetCount), "How many:");
@@ -1438,8 +1439,19 @@ void Panel::presetsDialog()
         cb->setSelectedItemIndex(proc.presetDump, juce::dontSendNotification);
     dialog->addTextEditor("hex", proc.presetHex, "OWN (HEX): request, BB = bank, PP = program:");
     dialog->addButton("START", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    dialog->addButton("LOAD JOB...", 2);   /* (a recording job written for this synth: named sounds, their takes) */
     dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
     ccdlg::show(*this, *dialog, [this](int res) {
+        if (res == 2) {
+            auto ch = std::make_shared<juce::FileChooser>("A C0PYC4T job", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.c0job;*.json");
+            auto sp = juce::Component::SafePointer<Panel>(this);
+            ch->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [sp, ch](const juce::FileChooser &fc) {
+                const auto f = fc.getResult();
+                if (sp != nullptr && f.existsAsFile() && sp->say)
+                    sp->say(sp->proc.job(f));
+            });
+            return;
+        }
         if (res != 1 || dialog == nullptr)
             return;
         auto numOr = [this](const char *id, int dflt) {

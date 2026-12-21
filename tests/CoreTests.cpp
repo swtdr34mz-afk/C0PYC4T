@@ -443,6 +443,21 @@ int main()
     {
         Timing pt;
         pt.holdScale = 0.2f, pt.maxTailS = 1.0f, pt.settleS = 0.05f;
+        {   /* JOB: a sound by program change, one by hand (GO), drum hits, own notes */
+            std::vector<JobItem> items(3);
+            items[0].label = "PROG", items[0].program = 7, items[0].takes = jobTakesNamed("C2 LOW");
+            items[1].label = "A031 TUBEN", items[1].takes = jobTakesNamed("DRUM");
+            JobTake own;
+            own.name = "LOW E", own.notes = {28, 40}, own.velocity = 90;
+            items[2].label = "OWN", items[2].takes = {own};
+            auto jp = makeJobPlan(items, pt);
+            check(jp.size() == 1 + 1 + 3 + 1, "job: floor + 1 + 3 drum hits + 1", (double)jp.size());
+            check(jp[1].program == 7 && !jp[1].manual && jp[1].firstOfPreset, "job: a program change, no GO");
+            check(jp[2].manual && jp[2].program < 0 && jp[2].prompt == "Load A031 TUBEN", "job: by hand, waits for GO with its prompt");
+            check(!jp[3].manual && jp[3].holdS < 0.2f && jp[3].velocity == 90 && jp[4].velocity == 127, "job: drum hits short, at their velocities");
+            check(jp[5].name == "OWN LOW E" && jp[5].chord.size() == 1 && jp[5].manual, "job: own notes and its name");
+            check(jobTakesNamed("NOPE").empty() && jobTakesNamed("ALL").size() == presetTakes().size(), "job: take names");
+        }
         auto plan = makePresetPlan(4, 3, 5, pt);
         check(plan.size() == 1 + 3 * presetTakes().size(), "presets: the plan (floor, 3 programs x takes)", (double)plan.size());
         int firsts = 0;

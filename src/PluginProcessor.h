@@ -107,6 +107,9 @@ public:
     int presetFirst = 0, presetCount = 10, presetBank = -1, presetDump = cc::DUMP_NONE;
     juce::String presetHex;
     std::atomic<bool> presetMode{false};
+    /* JOB: a recording job (.c0job) written for this synth: named sounds, each with its takes; the ZIP keeps the job */
+    juce::String job(const juce::File &f);
+    static juce::String parseJob(const juce::String &json, std::vector<cc::JobItem> &items, juce::String &name);
     std::atomic<int> dumpsGot{0};
     juce::File lastZip;
     juce::String takeMessage();          /* (a line for the bar, once) */
