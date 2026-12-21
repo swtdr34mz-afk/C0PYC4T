@@ -1,4 +1,5 @@
 ## Unreleased
+- Elektron Digitone II: its stepped knobs (the FM ratios, FM DRUM ALGO / waves / ratios, WAVETONE waves and tables, SWARMER MAIN OCT) are now recorded at every MIDI value - the DN2 takes them as the step's number, so the old sweep mostly sat on the last ratio. The rest of a ratio is now a real one (1). The DEEP SCAN takes longer (NORMAL about 3 h 50 min).
 
 ## 2.1
 - New synth: Elektron Digitone II (by CC) – its filter, envelopes and drive like any synth, and a MACHINE SCAN in DEEP SCAN: all four machines (FM TONE, FM DRUM, WAVETONE, SWARMER), each knob of their SYN pages in steps, every algorithm and switch value, knob pairs on a grid and random patches. The machine is picked by hand on the synth: C0PYC4T stops before each one and waits for GO.

@@ -622,6 +622,10 @@ std::vector<Device> builtInDevices()
                    {K_CC, 31, 0, "REVERB SEND: 0"}};
         static const int pageCC[4] = {40, 48, 56, 70};
         /* a machine's knobs: page, knob (0..7 = A..H), name, rest, switch values (0: a knob) */
+        /* (the DN2 takes a stepped knob's CC as the step's number, not spread over 0..127: RATIO C's 19 ratios are
+           CC 0..18 and everything above is its last one. So these knobs are recorded at every CC value, and their
+           rest is a real step: S3 the fourth (a ratio of 1), S1 the second) */
+        constexpr float S3 = 3.0f / 127.0f, S1 = 1.0f / 127.0f;
         struct K {
             int page, knob;
             const char *name;
@@ -653,7 +657,7 @@ std::vector<Device> builtInDevices()
             return m;
         };
         d.machines.push_back(machine("FM TONE", false,
-            {{1, 0, "ALGO", 0.0f, 8}, {1, 1, "RATIO C", 0.15f, 0}, {1, 2, "RATIO A", 0.15f, 0}, {1, 3, "RATIO B", 0.15f, 0},
+            {{1, 0, "ALGO", 0.0f, 8}, {1, 1, "RATIO C", S3, 128}, {1, 2, "RATIO A", S3, 128}, {1, 3, "RATIO B", S3, 128},
              {1, 4, "HARM", 0.5f, 0}, {1, 5, "DTUN", 0.0f, 0}, {1, 6, "FDBK", 0.0f, 0}, {1, 7, "MIX", 0.5f, 0},
              {2, 0, "A ATK", 0.0f, 0}, {2, 1, "A DEC", 0.5f, 0}, {2, 2, "A END", 0.5f, 0}, {2, 3, "A LEV", 0.5f, 0},
              {2, 4, "B ATK", 0.0f, 0}, {2, 5, "B DEC", 0.5f, 0}, {2, 6, "B END", 0.5f, 0}, {2, 7, "B LEV", 0.5f, 0},
@@ -663,26 +667,26 @@ std::vector<Device> builtInDevices()
              {4, 4, "KEYTRK A", 0.5f, 0}, {4, 5, "KEYTRK B1", 0.5f, 0}, {4, 6, "KEYTRK B2", 0.5f, 0}},
             {{"RATIO C", "RATIO A"}, {"RATIO A", "A LEV"}, {"RATIO B", "B LEV"}, {"HARM", "MIX"}, {"FDBK", "A LEV"}, {"A LEV", "B LEV"}}));
         d.machines.push_back(machine("FM DRUM", true,
-            {{1, 0, "TUNE", 0.5f, 0}, {1, 1, "STIM", 0.0f, 0}, {1, 2, "SDEP", 0.0f, 0}, {1, 3, "ALGO", 0.0f, 0},
-             {1, 4, "OP C WAVE", 0.0f, 0}, {1, 5, "OP AB WAVE", 0.0f, 0}, {1, 6, "FDBK", 0.0f, 0}, {1, 7, "FOLD", 0.0f, 0},
-             {2, 0, "A DEC", 0.5f, 0}, {2, 1, "A END", 0.0f, 0}, {2, 2, "A RATIO", 0.2f, 0}, {2, 3, "A MOD", 0.5f, 0},
-             {2, 4, "B DEC", 0.5f, 0}, {2, 5, "B END", 0.0f, 0}, {2, 6, "B RATIO", 0.2f, 0}, {2, 7, "B MOD", 0.0f, 0},
+            {{1, 0, "TUNE", 0.5f, 0}, {1, 1, "STIM", 0.0f, 0}, {1, 2, "SDEP", 0.0f, 0}, {1, 3, "ALGO", 0.0f, 128},
+             {1, 4, "OP C WAVE", 0.0f, 128}, {1, 5, "OP AB WAVE", 0.0f, 128}, {1, 6, "FDBK", 0.0f, 0}, {1, 7, "FOLD", 0.0f, 0},
+             {2, 0, "A DEC", 0.5f, 0}, {2, 1, "A END", 0.0f, 0}, {2, 2, "A RATIO", S3, 128}, {2, 3, "A MOD", 0.5f, 0},
+             {2, 4, "B DEC", 0.5f, 0}, {2, 5, "B END", 0.0f, 0}, {2, 6, "B RATIO", S3, 128}, {2, 7, "B MOD", 0.0f, 0},
              {3, 0, "HOLD", 0.0f, 0}, {3, 1, "DEC", 0.5f, 0}, {3, 2, "PHASE C", 0.0f, 0}, {3, 3, "LEV", 1.0f, 0},
              {3, 4, "NOISE RESET", 0.0f, 2}, {3, 5, "NOISE RM", 0.0f, 0},
              {4, 0, "NOISE HOLD", 0.0f, 0}, {4, 1, "NOISE DEC", 0.3f, 0}, {4, 2, "TRANSIENT", 0.0f, 0}, {4, 3, "TRANS LEV", 0.0f, 0},
              {4, 4, "NOISE BASE", 0.0f, 0}, {4, 5, "NOISE WIDTH", 1.0f, 0}, {4, 6, "GRAIN", 0.0f, 0}, {4, 7, "NOISE LEV", 0.0f, 0}},
             {{"TUNE", "A MOD"}, {"STIM", "SDEP"}, {"A RATIO", "A MOD"}, {"NOISE LEV", "NOISE DEC"}, {"DEC", "FOLD"}}));
         d.machines.push_back(machine("WAVETONE", false,
-            {{1, 0, "TUNE 1", 0.5f, 0}, {1, 1, "WAVE 1", 0.0f, 0}, {1, 2, "PD 1", 0.5f, 0}, {1, 3, "LEV 1", 1.0f, 0},
-             {1, 4, "TUNE 2", 0.5f, 0}, {1, 5, "WAVE 2", 0.0f, 0}, {1, 6, "PD 2", 0.5f, 0}, {1, 7, "LEV 2", 0.0f, 0},
-             {2, 0, "OFFSET 1", 0.5f, 0}, {2, 1, "TABLE 1", 0.0f, 0}, {2, 2, "MOD", 0.0f, 4}, {2, 3, "RESET", 1.0f, 3},
-             {2, 4, "OFFSET 2", 0.5f, 0}, {2, 5, "TABLE 2", 0.0f, 0}, {2, 6, "DRIFT", 0.0f, 0},
+            {{1, 0, "TUNE 1", 0.5f, 0}, {1, 1, "WAVE 1", 0.0f, 128}, {1, 2, "PD 1", 0.5f, 0}, {1, 3, "LEV 1", 1.0f, 0},
+             {1, 4, "TUNE 2", 0.5f, 0}, {1, 5, "WAVE 2", 0.0f, 128}, {1, 6, "PD 2", 0.5f, 0}, {1, 7, "LEV 2", 0.0f, 0},
+             {2, 0, "OFFSET 1", 0.5f, 0}, {2, 1, "TABLE 1", 0.0f, 128}, {2, 2, "MOD", 0.0f, 4}, {2, 3, "RESET", 1.0f, 3},
+             {2, 4, "OFFSET 2", 0.5f, 0}, {2, 5, "TABLE 2", 0.0f, 128}, {2, 6, "DRIFT", 0.0f, 0},
              {3, 0, "NOISE ATK", 0.0f, 0}, {3, 1, "NOISE HOLD", 1.0f, 0}, {3, 2, "NOISE DEC", 0.5f, 0}, {3, 3, "NOISE LEV", 0.0f, 0},
              {3, 4, "NOISE BASE", 0.0f, 0}, {3, 5, "NOISE WIDTH", 1.0f, 0}, {3, 6, "NOISE TYPE", 0.0f, 3}, {3, 7, "NOISE CHAR", 0.0f, 0}},
             {{"WAVE 1", "PD 1"}, {"TUNE 2", "LEV 2"}, {"MOD", "TUNE 2"}, {"TABLE 1", "WAVE 1"}, {"NOISE LEV", "NOISE CHAR"}}));
         d.machines.push_back(machine("SWARMER", false,
             {{1, 0, "TUNE", 0.5f, 0}, {1, 1, "SWARM", 0.5f, 0}, {1, 2, "DETUNE", 0.3f, 0}, {1, 3, "MIX", 0.5f, 0},
-             {1, 4, "MAIN OCT", 0.5f, 0}, {1, 5, "MAIN", 0.5f, 0}, {1, 6, "ANIM", 0.0f, 0}, {1, 7, "NOISE MOD", 0.0f, 0}},
+             {1, 4, "MAIN OCT", S1, 128}, {1, 5, "MAIN", 0.5f, 0}, {1, 6, "ANIM", 0.0f, 0}, {1, 7, "NOISE MOD", 0.0f, 0}},
             {{"SWARM", "DETUNE"}, {"DETUNE", "ANIM"}, {"MIX", "MAIN"}}));
         v.push_back(d);
     }

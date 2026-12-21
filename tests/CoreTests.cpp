@@ -647,6 +647,14 @@ int main()
             /* the ALGO switch: raw 0..7 */
             const auto &algoP = dn->machines[0].params[0];
             check(algoP.ctl.raw(0.0f) == 0 && algoP.ctl.raw(1.0f) == 7, "DIGITONE II: ALGO sends 0..7");
+            /* the stepped knobs (a ratio): every CC value its own step, the rest a real ratio (CC 3 = 1), not CC 19
+               (which the DN2 takes as its 16) */
+            const auto &ratioC = dn->machines[0].params[1];
+            int ratioSteps = 0;
+            for (const auto &s : makeDeepPlan(*dn, D_NORMAL, Timing{}))
+                ratioSteps += s.test == T_MKNOB && s.machine == 0 && !s.dsets.empty() && s.dsets[0].role == 1 ? 1 : 0;
+            check(ratioC.steps == 128 && ratioC.ctl.raw(ratioC.ctl.base) == 3 && ratioSteps == 128,
+                  "DIGITONE II: RATIO C at every CC value, its rest at CC 3", (float)ratioSteps);
         }
     }
 
