@@ -603,6 +603,61 @@ int main()
         }
     }
 
+    /* the Digitone II: MACHINE SCAN - each machine picked by hand, every switch value measured, the knobs on their CCs */
+    {
+        const Device *dn = nullptr;
+        auto all = builtInDevices();
+        for (auto &d : all)
+            if (d.name == "ELEKTRON DIGITONE II")
+                dn = &d;
+        check(dn != nullptr && dn->machines.size() == 4, "DIGITONE II: four machines");
+        if (dn) {
+            check(groupNeeds(*dn, G_DEEP).empty(), "DIGITONE II: DEEP SCAN can run");
+            bool ccOk = true;
+            for (auto &m : dn->machines) {
+                std::vector<int> seen;
+                for (auto &p : m.params) {
+                    const int n = p.ctl.number;
+                    ccOk = ccOk && p.ctl.kind == K_CC && ((n >= 40 && n <= 63) || (n >= 70 && n <= 77)) &&
+                           std::find(seen.begin(), seen.end(), n) == seen.end();
+                    seen.push_back(n);
+                }
+            }
+            check(ccOk, "DIGITONE II: every machine knob on its own SYN-page CC");
+            for (int det : {D_QUICK, D_NORMAL, D_FINE}) {
+                Timing t;
+                auto plan = makeDeepPlan(*dn, det, t);
+                int picks = 0, algo = 0, holdouts = 0, rnd = 0;
+                bool bad = false;
+                for (auto &s : plan) {
+                    if (s.test == T_MSELECT)
+                        picks += s.manual && !s.prompt.empty() ? 1 : 0;
+                    if (s.test >= T_MSELECT && (s.machine < 0 || s.machine >= 4))
+                        bad = true;
+                    if (s.test == T_MKNOB && s.machine == 0 && dn->machines[0].params[(size_t)s.dsets[0].role].name == "ALGO")
+                        ++algo;
+                    if (s.test == T_MRAND)
+                        ++rnd, holdouts += s.holdout ? 1 : 0;
+                }
+                check(picks == 4 && !bad, "DIGITONE II: each machine picked by hand once, every step on a machine");
+                check(algo == 8, "DIGITONE II: all eight FM TONE algorithms measured", algo);
+                check(rnd > 0 && holdouts == rnd / 4 / 10 * 4, "DIGITONE II: random patches, every tenth kept back");
+                std::printf("      (detail %d: %d steps, about %.0f min)\n", det, (int)plan.size(), estimateSeconds(plan, t) / 60.0);
+            }
+            /* the ALGO switch: raw 0..7 */
+            const auto &algoP = dn->machines[0].params[0];
+            check(algoP.ctl.raw(0.0f) == 0 && algoP.ctl.raw(1.0f) == 7, "DIGITONE II: ALGO sends 0..7");
+            /* the stepped knobs (a ratio): every CC value its own step, the rest a real ratio (CC 3 = 1), not CC 19
+               (which the DN2 takes as its 16) */
+            const auto &ratioC = dn->machines[0].params[1];
+            int ratioSteps = 0;
+            for (const auto &s : makeDeepPlan(*dn, D_NORMAL, Timing{}))
+                ratioSteps += s.test == T_MKNOB && s.machine == 0 && !s.dsets.empty() && s.dsets[0].role == 1 ? 1 : 0;
+            check(ratioC.steps == 128 && ratioC.ctl.raw(ratioC.ctl.base) == 3 && ratioSteps == 128,
+                  "DIGITONE II: RATIO C at every CC value, its rest at CC 3", (float)ratioSteps);
+        }
+    }
+
     std::printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
     return fails ? 1 : 0;
 }

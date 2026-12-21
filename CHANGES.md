@@ -1,5 +1,11 @@
 ## Unreleased
 - START now runs MAP CHECK first: when a knob doesn't reach the synth (wrong MIDI channel, the synth not receiving CC/NRPN), the run is held with the report instead of recording an hour of takes where nothing changed. All good: the run starts by itself
+
+## 2.2
+- Elektron Digitone II: its stepped knobs (the FM ratios, FM DRUM ALGO / waves / ratios, WAVETONE waves and tables, SWARMER MAIN OCT) are now recorded at every MIDI value - the DN2 takes them as the step's number, so the old sweep mostly sat on the last ratio. The rest of a ratio is now a real one (1). The DEEP SCAN takes longer (NORMAL about 3 h 50 min).
+
+## 2.1
+- New synth: Elektron Digitone II (by CC) – its filter, envelopes and drive like any synth, and a MACHINE SCAN in DEEP SCAN: all four machines (FM TONE, FM DRUM, WAVETONE, SWARMER), each knob of their SYN pages in steps, every algorithm and switch value, knob pairs on a grid and random patches. The machine is picked by hand on the synth: C0PYC4T stops before each one and waits for GO.
 - Fix: knobs and the mouse wheel send the DAW one clean automation move each (no stuck touch, no jagged curve); trackpad scrolling no longer races; the phone remote keeps the order of quick moves. <!-- no-announce -->
 
 ## 2.0

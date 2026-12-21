@@ -15,8 +15,9 @@ const char *testKey(int t)
     static const char *n[] = {"noise_floor", "wave", "filter_reference", "filter", "noise_reference", "noise_filter", "sweep", "keytrack",
                               "filter_env_decay", "filter_env_attack", "amp_attack", "amp_decay", "amp_release", "lfo", "velocity", "drift", "drive",
                               "drum_hit", "drum_repeat", "drum_pitch", "drum_decay", "drum_tone", "map_check", "preset", "self_oscillation",
-                              "deep_pair", "deep_random", "deep_chord", "deep_moving", "deep_reference"};
-    return t >= 0 && t <= cc::T_DANCHOR ? n[t] : "?";
+                              "deep_pair", "deep_random", "deep_chord", "deep_moving", "deep_reference",
+                              "machine_picked", "machine_reference", "machine_knob", "machine_pair", "machine_random"};
+    return t >= 0 && t <= cc::T_MRAND ? n[t] : "?";
 }
 const char *detailName(int d)
 {
@@ -153,7 +154,12 @@ int Session::chartFor(int test)
     case cc::T_DRAND:
     case cc::T_DPOLY:
     case cc::T_DMOVE:
-    case cc::T_DANCHOR: return C_DEEP;
+    case cc::T_DANCHOR:
+    case cc::T_MSELECT:
+    case cc::T_MREF:
+    case cc::T_MKNOB:
+    case cc::T_MPAIR:
+    case cc::T_MRAND: return C_DEEP;
     case cc::T_DHIT: return C_DHITS;
     case cc::T_DPITCH: return C_DPITCH;
     case cc::T_DDECAY: return C_DDECAY;
@@ -405,6 +411,23 @@ juce::var Session::toJson() const
                 if (st.role >= 0 && st.role < (int)dv.params.size())
                     ks->setProperty(juce::String(dv.params[(size_t)st.role].name).toLowerCase().replaceCharacter(' ', '_'), num(st.v, 3).getDoubleValue());
             x->setProperty("knobs", juce::var(ks));
+        }
+        if (s.machine >= 0 && s.machine < (int)dev.machines.size()) {
+            /* (every knob of the machine as it was sent: the raw value the synth got) */
+            const auto &m = dev.machines[(size_t)s.machine];
+            x->setProperty("machine", juce::String(m.name));
+            auto *ks = new juce::DynamicObject();
+            for (int pi = 0; pi < (int)m.params.size(); ++pi) {
+                const auto &c = m.params[(size_t)pi].ctl;
+                float v = c.base;
+                for (auto &st : s.dsets)
+                    if (st.role == pi)
+                        v = st.v;
+                ks->setProperty(juce::String(m.params[(size_t)pi].name).toLowerCase().replaceCharacter(' ', '_'), c.raw(v));
+            }
+            x->setProperty("knobs_raw", juce::var(ks));
+            if (s.test == cc::T_MRAND)
+                x->setProperty("holdout", s.holdout);
         }
         auto *sets = new juce::DynamicObject();
         for (auto &st : s.sets) {

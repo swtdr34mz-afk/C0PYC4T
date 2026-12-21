@@ -594,6 +594,102 @@ std::vector<Device> builtInDevices()
                    voice("RIDE", 45, {"PITCH", "DECAY"})};
         v.push_back(h);
     }
+    {
+        /* the Elektron Digitone II: its MIDI implementation (the user manual, appendix C) - track 1's sound by CC.
+         * The SYN pages' eight knobs A..H sit on CC 40-47 (page 1), 48-55 (2), 56-63 (3), 70-77 (4) for every machine;
+         * what they do depends on the machine (appendix A). Switches take their value as it is (ALGO 1..8 = 0..7). */
+        Device d;
+        d.name = "ELEKTRON DIGITONE II";
+        d.notes = "On the DN2: a new project, track 1 selected, its FX sends at 0. SETTINGS > MIDI CONFIG: receive notes and CC on, "
+                  "track 1 on the channel set here (AUTO CHANNEL another one). The machine can't be picked by MIDI: DEEP SCAN "
+                  "(the MACHINE SCAN) stops before each machine - FUNC + SYN, pick it, then GO. The tests besides DEEP SCAN run on "
+                  "whichever machine is on track 1 (FM TONE is a good start).";
+        d.ctl[R_CUTOFF] = ccCtl(16, 1.0f);
+        d.ctl[R_RESO] = ccCtl(17, 0.0f);
+        d.ctl[R_FENV_A] = ccCtl(20, 0.0f);
+        d.ctl[R_FENV_D] = ccCtl(21, 0.3f);
+        d.ctl[R_FENV_S] = ccCtl(22, 0.0f);
+        d.ctl[R_FENV_R] = ccCtl(23, 0.1f);
+        d.ctl[R_FENV_AMT] = ccCtl(24, 0.5f);
+        d.ctl[R_FENV_AMT].bipolar = true;
+        d.ctl[R_KEYTRACK] = ccCtl(26, 0.0f);
+        d.ctl[R_AMP_A] = ccCtl(84, 0.0f);
+        d.ctl[R_AMP_D] = ccCtl(86, 0.3f);
+        d.ctl[R_AMP_S] = ccCtl(87, 1.0f);
+        d.ctl[R_AMP_R] = ccCtl(88, 0.1f);
+        d.ctl[R_DRIVE] = ccCtl(81, 0.0f);
+        d.fixed = {{K_CC, 91, 1, "AMP MODE: ADSR"}, {K_CC, 29, 0, "CHORUS SEND: 0"}, {K_CC, 30, 0, "DELAY SEND: 0"},
+                   {K_CC, 31, 0, "REVERB SEND: 0"}};
+        static const int pageCC[4] = {40, 48, 56, 70};
+        /* a machine's knobs: page, knob (0..7 = A..H), name, rest, switch values (0: a knob) */
+        /* (the DN2 takes a stepped knob's CC as the step's number, not spread over 0..127: RATIO C's 19 ratios are
+           CC 0..18 and everything above is its last one. So these knobs are recorded at every CC value, and their
+           rest is a real step: S3 the fourth (a ratio of 1), S1 the second) */
+        constexpr float S3 = 3.0f / 127.0f, S1 = 1.0f / 127.0f;
+        struct K {
+            int page, knob;
+            const char *name;
+            float base;
+            int steps;
+        };
+        auto machine = [&](const char *name, bool drum, std::initializer_list<K> ks, std::initializer_list<std::pair<const char *, const char *>> pairs) {
+            SynthMachine m;
+            m.name = name, m.drum = drum;
+            m.prompt = std::string("On the DN2: FUNC + SYN, pick ") + name + " for track 1, then GO";
+            for (const K &k : ks) {
+                MachineParam p;
+                p.name = k.name;
+                p.ctl = ccCtl(pageCC[k.page - 1] + k.knob, k.base);
+                p.steps = k.steps;
+                if (k.steps > 1)
+                    p.ctl.hi = k.steps - 1;
+                m.params.push_back(p);
+            }
+            auto find = [&](const char *n) {
+                for (size_t i = 0; i < m.params.size(); ++i)
+                    if (m.params[i].name == n)
+                        return (int)i;
+                return -1;
+            };
+            for (auto &pr : pairs)
+                if (find(pr.first) >= 0 && find(pr.second) >= 0)
+                    m.pairs.push_back({find(pr.first), find(pr.second)});
+            return m;
+        };
+        d.machines.push_back(machine("FM TONE", false,
+            {{1, 0, "ALGO", 0.0f, 8}, {1, 1, "RATIO C", S3, 128}, {1, 2, "RATIO A", S3, 128}, {1, 3, "RATIO B", S3, 128},
+             {1, 4, "HARM", 0.5f, 0}, {1, 5, "DTUN", 0.0f, 0}, {1, 6, "FDBK", 0.0f, 0}, {1, 7, "MIX", 0.5f, 0},
+             {2, 0, "A ATK", 0.0f, 0}, {2, 1, "A DEC", 0.5f, 0}, {2, 2, "A END", 0.5f, 0}, {2, 3, "A LEV", 0.5f, 0},
+             {2, 4, "B ATK", 0.0f, 0}, {2, 5, "B DEC", 0.5f, 0}, {2, 6, "B END", 0.5f, 0}, {2, 7, "B LEV", 0.5f, 0},
+             {3, 0, "A DEL", 0.0f, 0}, {3, 1, "A TRIG", 1.0f, 2}, {3, 2, "A RESET", 1.0f, 2}, {3, 3, "PHASE RESET", 0.0f, 5},
+             {3, 4, "B DEL", 0.0f, 0}, {3, 5, "B TRIG", 1.0f, 2}, {3, 6, "B RESET", 1.0f, 2},
+             {4, 0, "OFFSET C", 0.5f, 0}, {4, 1, "OFFSET A", 0.5f, 0}, {4, 2, "OFFSET B1", 0.5f, 0}, {4, 3, "OFFSET B2", 0.5f, 0},
+             {4, 4, "KEYTRK A", 0.5f, 0}, {4, 5, "KEYTRK B1", 0.5f, 0}, {4, 6, "KEYTRK B2", 0.5f, 0}},
+            {{"RATIO C", "RATIO A"}, {"RATIO A", "A LEV"}, {"RATIO B", "B LEV"}, {"HARM", "MIX"}, {"FDBK", "A LEV"}, {"A LEV", "B LEV"}}));
+        d.machines.push_back(machine("FM DRUM", true,
+            {{1, 0, "TUNE", 0.5f, 0}, {1, 1, "STIM", 0.0f, 0}, {1, 2, "SDEP", 0.0f, 0}, {1, 3, "ALGO", 0.0f, 128},
+             {1, 4, "OP C WAVE", 0.0f, 128}, {1, 5, "OP AB WAVE", 0.0f, 128}, {1, 6, "FDBK", 0.0f, 0}, {1, 7, "FOLD", 0.0f, 0},
+             {2, 0, "A DEC", 0.5f, 0}, {2, 1, "A END", 0.0f, 0}, {2, 2, "A RATIO", S3, 128}, {2, 3, "A MOD", 0.5f, 0},
+             {2, 4, "B DEC", 0.5f, 0}, {2, 5, "B END", 0.0f, 0}, {2, 6, "B RATIO", S3, 128}, {2, 7, "B MOD", 0.0f, 0},
+             {3, 0, "HOLD", 0.0f, 0}, {3, 1, "DEC", 0.5f, 0}, {3, 2, "PHASE C", 0.0f, 0}, {3, 3, "LEV", 1.0f, 0},
+             {3, 4, "NOISE RESET", 0.0f, 2}, {3, 5, "NOISE RM", 0.0f, 0},
+             {4, 0, "NOISE HOLD", 0.0f, 0}, {4, 1, "NOISE DEC", 0.3f, 0}, {4, 2, "TRANSIENT", 0.0f, 0}, {4, 3, "TRANS LEV", 0.0f, 0},
+             {4, 4, "NOISE BASE", 0.0f, 0}, {4, 5, "NOISE WIDTH", 1.0f, 0}, {4, 6, "GRAIN", 0.0f, 0}, {4, 7, "NOISE LEV", 0.0f, 0}},
+            {{"TUNE", "A MOD"}, {"STIM", "SDEP"}, {"A RATIO", "A MOD"}, {"NOISE LEV", "NOISE DEC"}, {"DEC", "FOLD"}}));
+        d.machines.push_back(machine("WAVETONE", false,
+            {{1, 0, "TUNE 1", 0.5f, 0}, {1, 1, "WAVE 1", 0.0f, 128}, {1, 2, "PD 1", 0.5f, 0}, {1, 3, "LEV 1", 1.0f, 0},
+             {1, 4, "TUNE 2", 0.5f, 0}, {1, 5, "WAVE 2", 0.0f, 128}, {1, 6, "PD 2", 0.5f, 0}, {1, 7, "LEV 2", 0.0f, 0},
+             {2, 0, "OFFSET 1", 0.5f, 0}, {2, 1, "TABLE 1", 0.0f, 128}, {2, 2, "MOD", 0.0f, 4}, {2, 3, "RESET", 1.0f, 3},
+             {2, 4, "OFFSET 2", 0.5f, 0}, {2, 5, "TABLE 2", 0.0f, 128}, {2, 6, "DRIFT", 0.0f, 0},
+             {3, 0, "NOISE ATK", 0.0f, 0}, {3, 1, "NOISE HOLD", 1.0f, 0}, {3, 2, "NOISE DEC", 0.5f, 0}, {3, 3, "NOISE LEV", 0.0f, 0},
+             {3, 4, "NOISE BASE", 0.0f, 0}, {3, 5, "NOISE WIDTH", 1.0f, 0}, {3, 6, "NOISE TYPE", 0.0f, 3}, {3, 7, "NOISE CHAR", 0.0f, 0}},
+            {{"WAVE 1", "PD 1"}, {"TUNE 2", "LEV 2"}, {"MOD", "TUNE 2"}, {"TABLE 1", "WAVE 1"}, {"NOISE LEV", "NOISE CHAR"}}));
+        d.machines.push_back(machine("SWARMER", false,
+            {{1, 0, "TUNE", 0.5f, 0}, {1, 1, "SWARM", 0.5f, 0}, {1, 2, "DETUNE", 0.3f, 0}, {1, 3, "MIX", 0.5f, 0},
+             {1, 4, "MAIN OCT", S1, 128}, {1, 5, "MAIN", 0.5f, 0}, {1, 6, "ANIM", 0.0f, 0}, {1, 7, "NOISE MOD", 0.0f, 0}},
+            {{"SWARM", "DETUNE"}, {"DETUNE", "ANIM"}, {"MIX", "MAIN"}}));
+        v.push_back(d);
+    }
     return v;
 }
 
@@ -656,6 +752,8 @@ std::string groupNeeds(const Device &d, int g)
     }
     case G_DRIVE: return need(R_DRIVE);
     case G_DEEP: {
+        if (!d.machines.empty())
+            return {};
         int n = 0;
         for (int r = R_NOISE; r < kRoles; ++r)
             if (d.ctl[(size_t)r].sendable())
@@ -1264,8 +1362,126 @@ uint32_t deepSeed(const Device &d)
 }
 
 constexpr int kChordVolume = 64;
+namespace
+{
+/* MACHINE SCAN (DEEP SCAN on a synth with machines): per machine, picked by hand first */
+std::vector<Step> makeMachinePlan(const Device &d, int detail, const Timing &t)
+{
+    std::vector<Step> plan;
+    const float hs = std::max(0.25f, t.holdScale);
+    const float maxT = std::max(1.0f, t.maxTailS);
+    {
+        Step s;
+        s.test = T_NOISE, s.group = -1, s.name = "NOISE FLOOR", s.note = -1, s.holdS = 1.5f, s.tailS = 0.0f;
+        plan.push_back(s);
+    }
+    Rng rng{deepSeed(d)};
+    for (int mi = 0; mi < (int)d.machines.size(); ++mi) {
+        const SynthMachine &m = d.machines[(size_t)mi];
+        int sinceRef = 0, refs = 0;
+        auto note = [&](int test, int nt, const std::string &name) {
+            Step s;
+            s.group = G_DEEP, s.test = test, s.machine = mi;
+            s.note = nt, s.velocity = 100;
+            if (m.drum) {
+                s.holdS = 0.08f, s.holdUntil = U_FIXED;
+                s.tailS = maxT, s.tailUntil = U_SILENCE;
+            } else {
+                s.holdS = 1.2f * hs, s.holdUntil = U_FIXED;
+                s.tailS = std::min(maxT, 3.0f), s.tailUntil = U_SILENCE;
+            }
+            s.name = m.name + "  " + name;
+            return s;
+        };
+        auto ref = [&](int nt) {
+            auto s = note(T_MREF, nt, "REFERENCE " + noteName(nt));
+            s.x = (float)refs++;
+            plan.push_back(s);
+            sinceRef = 0;
+        };
+        auto add = [&](Step s) {
+            if (sinceRef >= 30)
+                ref(48);   /* (the same patch again: how the synth drifts) */
+            plan.push_back(std::move(s));
+            ++sinceRef;
+        };
+        /* the machine picked by hand, then its rest at several notes */
+        {
+            auto s = note(T_MSELECT, 48, "PICKED");
+            s.manual = true, s.prompt = m.prompt;
+            plan.push_back(s);
+        }
+        for (int nt : detail == D_QUICK ? std::vector<int>{36, 60, 84} : std::vector<int>{24, 36, 48, 60, 72, 84, 96})
+            ref(nt);
+        for (int v : {127, 64, 32}) {
+            auto s = note(T_MREF, 48, "VEL " + std::to_string(v));
+            s.velocity = v, s.x = -1.0f;
+            add(s);
+        }
+        /* every knob in steps (a switch: each of its values) */
+        for (int pi = 0; pi < (int)m.params.size(); ++pi) {
+            const MachineParam &p = m.params[(size_t)pi];
+            if (!p.ctl.sendable())
+                continue;
+            std::vector<float> xs;
+            if (p.steps > 1)
+                for (int k = 0; k < p.steps; ++k)
+                    xs.push_back((float)k / (float)(p.steps - 1));
+            else
+                xs = spread(pick(detail, 5, 9, 17));
+            for (float x : xs) {
+                auto s = note(T_MKNOB, 48, p.name + " " + (p.steps > 1 ? std::to_string(p.ctl.raw(x)) : percent(x)));
+                s.dsets.push_back({pi, x});
+                s.x = x, s.y = (float)pi;
+                add(s);
+            }
+        }
+        /* knobs that act on each other, on a grid (two notes but at QUICK) */
+        const int gridN = pick(detail, 3, 5, 5);
+        for (auto &pr : m.pairs)
+            for (int nt : detail == D_QUICK ? std::vector<int>{48} : std::vector<int>{36, 60})
+                for (float y : spread(gridN))
+                    for (float x : spread(gridN)) {
+                        const auto &pa = m.params[(size_t)pr.first], &pb = m.params[(size_t)pr.second];
+                        auto s = note(T_MPAIR, nt, pa.name + " " + percent(x) + "  " + pb.name + " " + percent(y) + "  " + noteName(nt));
+                        s.dsets.push_back({pr.first, x});
+                        s.dsets.push_back({pr.second, y});
+                        s.x = x, s.y = y;
+                        add(s);
+                    }
+        /* every knob at random at once (a Latin hypercube), notes C2 .. C6, every tenth kept back as the check */
+        const int n = pick(detail, 24, 60, 120);
+        std::vector<std::vector<int>> perm;
+        for (size_t k = 0; k < m.params.size() + 1; ++k) {
+            std::vector<int> v((size_t)n);
+            for (int i = 0; i < n; ++i)
+                v[(size_t)i] = i;
+            for (int i = n - 1; i > 0; --i)
+                std::swap(v[(size_t)i], v[(size_t)rng.below(i + 1)]);
+            perm.push_back(v);
+        }
+        for (int i = 0; i < n; ++i) {
+            const float un = ((float)perm.back()[(size_t)i] + 0.5f) / (float)n;
+            auto s = note(T_MRAND, 36 + (int)std::lround(un * 48.0f), "PATCH " + std::to_string(i + 1) + " / " + std::to_string(n));
+            for (int pi = 0; pi < (int)m.params.size(); ++pi)
+                if (m.params[(size_t)pi].ctl.sendable())
+                    s.dsets.push_back({pi, ((float)perm[(size_t)pi][(size_t)i] + rng.unit()) / (float)n});
+            s.holdout = i % 10 == 9;
+            if (s.holdout)
+                s.name += "  (CHECK)";
+            s.x = (float)i;
+            add(s);
+        }
+        ref(48);
+    }
+    return plan;
+}
+} // namespace
+
 std::vector<Step> makeDeepPlan(const Device &d, int detail, const Timing &t)
 {
+    if (!d.machines.empty())
+        return makeMachinePlan(d, detail, t);
     std::vector<Step> plan;
     if (d.isDrum() || !groupNeeds(d, G_DEEP).empty())
         return plan;
@@ -1583,6 +1799,20 @@ void Runner::beginStep(MidiSink &out, int offset)
         const auto &v = dev.drums[(size_t)s.voice];
         for (int pi = 0; pi < (int)v.params.size(); ++pi) {
             const Control &c = v.params[(size_t)pi].ctl;
+            if (!c.sendable())
+                continue;
+            float x = c.base;
+            for (auto &st : s.dsets)
+                if (st.role == pi)
+                    x = st.v;
+            controlMessages(c, channel, c.raw(x), msgs);
+        }
+    }
+    /* (machines: the machine's knobs, at their rest but those the step turns) */
+    if (s.machine >= 0 && s.machine < (int)dev.machines.size()) {
+        const auto &m = dev.machines[(size_t)s.machine];
+        for (int pi = 0; pi < (int)m.params.size(); ++pi) {
+            const Control &c = m.params[(size_t)pi].ctl;
             if (!c.sendable())
                 continue;
             float x = c.base;
@@ -2567,6 +2797,11 @@ float curveValue(const Analysis &a, int test)
     case T_DMOVE:
     case T_SWEEP: return a.centroidHz;
     case T_DANCHOR: return a.cents;
+    case T_MSELECT:
+    case T_MREF:
+    case T_MKNOB:
+    case T_MPAIR:
+    case T_MRAND: return a.centroidHz;
     case T_NOISE: return a.rmsDb;
     case T_DHIT:
     case T_DREP: return a.peakDb;
@@ -2589,6 +2824,11 @@ const char *curveUnit(int test)
     case T_DRAND:
     case T_DPOLY:
     case T_DMOVE:
+    case T_MSELECT:
+    case T_MREF:
+    case T_MKNOB:
+    case T_MPAIR:
+    case T_MRAND:
     case T_SWEEP: return "Hz";
     case T_DANCHOR: return "cents";
     case T_FENV_D:
