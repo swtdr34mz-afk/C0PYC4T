@@ -34,4 +34,4 @@ jobs:
           [ "$hold" = false ] || { echo "#$pr has the label hold"; exit 0; }
           gh api -X PUT "repos/$R/pulls/$pr/merge" -f merge_method=merge -f sha="$SHA" --jq .message
           gh api -X DELETE "repos/$R/git/refs/heads/$branch" --silent || true
-          gh workflow run build.yml -R "$R" --ref main
+          gh workflow run auto-release.yml -R "$R" --ref main   # (the release then starts the build on its tag)
