@@ -379,6 +379,13 @@ struct PresetTake {
 const std::vector<PresetTake> &presetTakes();
 std::vector<Step> makePresetPlan(int first, int count, int bank, const Timing &t);
 
+/* SOUND MATCH: the synth as it really sounds, to lay a plugin beside it - no knob set by C0PYC4T. First the INIT program
+ * untouched (loaded by hand, GO), then real sounds: by program change (byProgram, their data read by SysEx) or loaded /
+ * set by hand; each as a few notes, a stab and a chord. Then each sound once more with one knob moving (cutoff, resonance,
+ * drive: only byProgram, where a program change brings the sound back; never the same program twice in a row). A synth with
+ * machines: the INIT of each. */
+std::vector<Step> makeMatchPlan(const Device &d, bool byProgram, int first, int count, int bank, const Timing &t);
+
 /* JOB: a recording job written for C0PYC4T (a .c0job file): named sounds, each loaded by a program change or, where
  * the synth can't (a sound from a pool, a drum kit), by hand with a prompt and GO; each played as the takes asked for
  * (names from presetTakes(), "DRUM" hits, or own notes). The package keeps the job, so every recording has its name. */
@@ -399,8 +406,9 @@ std::vector<Step> makeJobPlan(const std::vector<JobItem> &items, const Timing &t
 
 /* SysEx dump requests the synths answer with the loaded program's data (Sequential: its edit buffer; own hex: BB, PP
  * filled in with the bank and program); none or a bad template: empty */
-enum DumpKind { DUMP_NONE, DUMP_REV2, DUMP_PROPHET6, DUMP_TRIGON6, DUMP_CUSTOM, kDumpKinds };
+enum DumpKind { DUMP_NONE, DUMP_REV2, DUMP_PROPHET6, DUMP_TRIGON6, DUMP_CUSTOM, DUMP_TAKE5, kDumpKinds };
 const char *dumpName(int k);
+int dumpForDevice(const std::string &deviceName);   /* (a built-in device's own request, or DUMP_NONE) */
 /* custom: a hex template with BB for the bank and PP for the program ("F0 01 2F 05 BB PP F7") */
 std::vector<uint8_t> dumpRequest(int kind, int bank, int program, const std::string &custom = {});
 } // namespace cc

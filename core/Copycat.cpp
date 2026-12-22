@@ -1862,7 +1862,7 @@ void Runner::finishStep(bool truncated)
         auto &t = slots[(size_t)slot];
         t.length = recPos;
         t.truncated = truncated;
-        if (steps[(size_t)cur].test == T_NOISE && noiseN > 0)
+        if (steps[(size_t)cur].test == T_NOISE && cur == 0 && noiseN > 0)   /* (SOUND MATCH's later silences may hold a drone) */
             floorDb = std::max(-120.0f, toDb(noiseAcc / (double)noiseN));
         slotState[(size_t)slot] = 2;
         slot = -1;
@@ -3300,6 +3300,85 @@ std::vector<Step> makePresetPlan(int first, int count, int bank, const Timing &t
     return plan;
 }
 
+std::vector<Step> makeMatchPlan(const Device &d, bool byProgram, int first, int count, int bank, const Timing &t)
+{
+    std::vector<Step> plan;
+    if (d.isDrum())
+        return plan;
+    struct Tk {
+        const char *name;
+        std::vector<int> notes;
+        int velocity;
+        float hold;
+    };
+    static const std::vector<Tk> tk{{"C2", {36}, 100, 2.0f},       {"C3", {48}, 100, 2.0f}, {"C4", {60}, 100, 1.5f},          {"C3 SOFT", {48}, 40, 1.0f},
+                                    {"C3 HARD", {48}, 127, 1.0f}, {"C3 STAB", {48}, 110, 0.12f}, {"C MINOR", {48, 55, 60, 63}, 100, 2.5f}};
+    const float tail = std::clamp(t.maxTailS, 1.0f, 5.0f);
+    /* the sound itself: a moment of silence first (loaded, its SysEx asked for; the noise floor), then the notes */
+    auto sound = [&](const std::string &label, const std::string &prompt, int program, bool drum) {
+        Step q;
+        q.test = T_NOISE, q.group = -1, q.keepPatch = true, q.note = -1;
+        q.name = label + " LOADED";
+        q.program = program, q.bank = bank;
+        q.settleS = 1.0f, q.holdS = 1.0f, q.tailS = 0.0f;
+        q.firstOfPreset = true;
+        q.x = (float)program;
+        if (!prompt.empty())
+            q.manual = true, q.prompt = prompt;
+        plan.push_back(q);
+        for (auto &k : tk) {
+            if (drum && k.notes.size() > 1)
+                continue;
+            Step s;
+            s.test = T_PRESET, s.group = -1, s.keepPatch = true;   /* (no program change again: it is loaded) */
+            s.note = k.notes.front();
+            s.chord.assign(k.notes.begin() + 1, k.notes.end());
+            s.velocity = k.velocity;
+            s.holdS = drum ? 0.1f : k.hold * std::max(0.25f, t.holdScale);
+            s.tailS = tail, s.tailUntil = U_SILENCE;
+            s.x = (float)program;
+            s.name = label + " " + k.name;
+            plan.push_back(s);
+        }
+    };
+    if (!d.machines.empty())
+        for (auto &m : d.machines)
+            sound("INIT " + m.name, m.prompt + ". Turn nothing: its fresh INIT is recorded as it is", -1, m.drum);
+    else
+        sound("INIT", "Load the INIT program fresh on the synth and turn nothing, then GO", -1, false);
+    count = std::max(0, count);
+    if (!byProgram) {
+        static const char *kind[6] = {"a BASS", "a PAD", "a LEAD", "a PLUCK", "BRASS or STRINGS", "your FAVOURITE"};
+        for (int i = 0; i < std::min(count, 6); ++i)
+            sound("SOUND " + std::to_string(i + 1), std::string("Load ") + kind[i] + " on the synth, take a photo of its settings, then GO", -1, false);
+        return plan;
+    }
+    const int last = std::min(127, first + count - 1);
+    auto label = [](int p) {
+        char b[24];
+        std::snprintf(b, sizeof b, "PROGRAM %03d", p);
+        return std::string(b);
+    };
+    for (int p = std::max(0, first); p <= last; ++p)
+        sound(label(p), {}, p, false);
+    for (int r : {R_CUTOFF, R_RESO, R_DRIVE}) {
+        if (!d.ctl[(size_t)r].sendable() || last <= first)
+            continue;
+        for (int p = std::max(0, first); p <= last; ++p) {
+            Step s;
+            s.test = T_PRESET, s.group = -1, s.keepPatch = true;
+            s.program = p, s.bank = bank, s.settleS = 1.0f;
+            s.note = 36, s.velocity = 100;
+            s.holdS = 4.0f, s.tailS = 0.5f;
+            s.sweepRole = r, s.sweepFrom = 0.0f, s.sweepTo = 1.0f, s.sweepCycles = 1.0f;
+            s.x = (float)p;
+            s.name = label(p) + " MOVING " + roleName(r);
+            plan.push_back(s);
+        }
+    }
+    return plan;
+}
+
 std::vector<JobTake> jobTakesNamed(const std::string &name)
 {
     std::vector<JobTake> out;
@@ -3371,8 +3450,19 @@ std::vector<Step> makeJobPlan(const std::vector<JobItem> &items, const Timing &t
 
 const char *dumpName(int k)
 {
-    static const char *n[kDumpKinds] = {"NO DUMP", "PROPHET REV2", "PROPHET 6", "TRIGON-6", "OWN (HEX)"};
+    static const char *n[kDumpKinds] = {"NO DUMP", "PROPHET REV2", "PROPHET 6", "TRIGON-6", "OWN (HEX)", "TAKE 5"};
     return k >= 0 && k < kDumpKinds ? n[k] : "?";
+}
+
+int dumpForDevice(const std::string &n)
+{
+    if (n == "SEQUENTIAL TAKE 5")
+        return DUMP_TAKE5;
+    if (n == "SEQUENTIAL PROPHET 6")
+        return DUMP_PROPHET6;
+    if (n == "PROPHET REV2")
+        return DUMP_REV2;
+    return DUMP_NONE;
 }
 
 std::vector<uint8_t> dumpRequest(int kind, int bank, int program, const std::string &custom)
@@ -3383,6 +3473,7 @@ std::vector<uint8_t> dumpRequest(int kind, int bank, int program, const std::str
     case DUMP_REV2: return {0xF0, 0x01, 0x2F, 0x06, 0xF7};
     case DUMP_PROPHET6: return {0xF0, 0x01, 0x2D, 0x06, 0xF7};
     case DUMP_TRIGON6: return {0xF0, 0x01, 0x33, 0x06, 0xF7};
+    case DUMP_TAKE5: return {0xF0, 0x01, 0x35, 0x06, 0xF7};
     case DUMP_CUSTOM: {
         std::vector<uint8_t> out;
         std::string tok;

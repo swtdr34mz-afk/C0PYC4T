@@ -718,6 +718,41 @@ int main()
             }
     }
 
+    /* SOUND MATCH: the INIT untouched after a GO, the programs, one knob moving; no setting ever sent; the same program
+       never twice in a row where it has to bring the sound back */
+    {
+        const auto pl = makeMatchPlan(rev2, true, 0, 10, -1, tm);
+        bool untouched = true, reload = true;
+        int movers = 0;
+        for (size_t i = 0; i < pl.size(); ++i) {
+            untouched = untouched && pl[i].keepPatch && pl[i].sets.empty();
+            if (pl[i].sweepRole >= 0) {
+                ++movers;
+                int before = -2;
+                for (size_t k = i; k-- > 0 && before == -2;)
+                    if (pl[k].program >= 0)
+                        before = pl[k].program;
+                reload = reload && pl[i].program >= 0 && before != pl[i].program;
+            }
+        }
+        check(pl.size() > 60 && pl[0].manual && pl[0].firstOfPreset, "SOUND MATCH: the INIT first, by hand", (double)pl.size());
+        check(untouched, "SOUND MATCH: no setting sent to the synth");
+        check(movers >= 20 && reload, "SOUND MATCH: every moving knob on a freshly loaded sound", movers);
+        std::printf("      about %.1f min\n", estimateSeconds(pl, tm) / 60.0);
+        for (auto &d : builtInDevices())
+            check(d.isDrum() == makeMatchPlan(d, false, 0, 10, -1, tm).empty(), ("SOUND MATCH plan: " + d.name).c_str());
+        check(dumpRequest(dumpForDevice("SEQUENTIAL TAKE 5"), 0, 0) == std::vector<uint8_t>{0xF0, 0x01, 0x35, 0x06, 0xF7}, "the Take 5's edit buffer request");
+        Model mm;
+        auto p2 = makeMatchPlan(rev2, true, 0, 2, -1, tm);
+        for (auto &x : p2)
+            x.manual = false;   /* (nobody here to press GO) */
+        auto rs = run(mm, rev2, p2, tm);
+        bool heard = true;
+        for (auto &r : rs)
+            heard = heard && (r.step.note < 0 || !r.a.silent);
+        check(heard, "SOUND MATCH: every note heard");
+    }
+
     std::printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
     return fails ? 1 : 0;
 }

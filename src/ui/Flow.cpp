@@ -216,7 +216,7 @@ juce::Rectangle<float> Flow::stepBox(int i) const
 juce::Rectangle<float> Flow::rowBox(int i) const { return {X_L + 20.0f, Y_TOP + 34.0f + (float)i * 76.0f, W_L - 40.0f, 64.0f}; }
 juce::Rectangle<float> Flow::mainBox() const { return {X_R + 34.0f, Y_TOP + H_BOX - 128.0f, 600.0f, 96.0f}; }
 juce::Rectangle<float> Flow::smallBox(int i) const { return {X_R + 660.0f + (float)i * 202.0f, Y_TOP + H_BOX - 128.0f, 188.0f, 96.0f}; }
-juce::Rectangle<float> Flow::detailBox(int i) const { return {X_R + 34.0f + (float)i * 262.0f, Y_TOP + 250.0f, 234.0f, 92.0f}; }
+juce::Rectangle<float> Flow::detailBox(int i) const { return {X_R + 34.0f + (float)i * 206.0f, Y_TOP + 250.0f, 194.0f, 92.0f}; }
 
 bool Flow::stepDone(int s) const
 {
@@ -244,7 +244,7 @@ Flow::Where Flow::at(juce::Point<float> q) const
         if (smallBox(i).contains(q))
             return {i == 0 ? H_SECOND : H_THIRD};
     if (step == 3 && !proc.running())
-        for (int i = 0; i < 4; ++i)
+        for (int i = 0; i < 5; ++i)
             if (detailBox(i).contains(q))
                 return {H_DETAIL, i};
     return {};
@@ -300,10 +300,15 @@ void Flow::act(int what, int a)
     case H_IN: anchorAt(rowBox(3)); panel.inMenu(&anchor); break;
     case H_DETAIL:
         /* (DEEP SCAN: every knob together, at its biggest size) */
-        if (auto *pp = proc.params.getParameter("detail"))
-            pp->setValueNotifyingHost(pp->convertTo0to1((float)juce::jmin(a, 2)));
+        if (a == 0 && proc.device.isDrum())
+            break;
+        if (a > 0)
+            if (auto *pp = proc.params.getParameter("detail"))
+                pp->setValueNotifyingHost(pp->convertTo0to1((float)juce::jmin(a - 1, 2)));
         if (auto *pp = proc.params.getParameter("deep"))
-            pp->setValueNotifyingHost(a == 3 ? 1.0f : 0.0f);
+            pp->setValueNotifyingHost(a == 4 ? 1.0f : 0.0f);
+        if (auto *pp = proc.params.getParameter("match"))
+            pp->setValueNotifyingHost(a == 0 ? 1.0f : 0.0f);
         proc.deviceChanged();
         break;
     case H_MAIN:
@@ -481,7 +486,9 @@ void Flow::paint(juce::Graphics &g)
         break;
     case 3:
         title = proc.waiting() ? "Your turn" : (run ? "Recording" : "Record your synth");
-        text = proc.waiting() ? juce::String("Turn the knob as below, then press GO.")
+        text = proc.waiting() ? juce::String("Do as it says below, then press GO.")
+                              : proc.matchOn() ? juce::String("SOUND MATCH records the synth as it really sounds: the INIT untouched, then real sounds, then a few knobs moving. "
+                                                              "This is what makes a plugin close. Start here; the other tests are for details.")
                               : (proc.value("deep") > 0.5f
                                  ? juce::String("DEEP SCAN turns many knobs at once: pairs on a grid, hundreds of random patches, knobs moving. "
                                                 "Do a normal recording first. Only knobs sent by MIDI, nothing by hand.")
@@ -600,12 +607,12 @@ void Flow::paint(juce::Graphics &g)
         }
     } else if (step == 3) {
         if (!run) {
-            const char *dn[4] = {"QUICK", "NORMAL", "FINE", "DEEP SCAN"};
+            const char *dn[5] = {"SOUND MATCH", "QUICK", "NORMAL", "FINE", "DEEP SCAN"};
             const bool deepOk = cc::groupNeeds(proc.device, cc::G_DEEP).empty();
-            const char *dd[4] = {"enough for most synths", "more steps", "the most detail, long", deepOk ? "knobs together, 35 min" : "needs knobs by MIDI"};
+            const char *dd[5] = {proc.device.isDrum() ? "synths only" : "real sounds, start here", "single knobs, short", "single knobs, more", "single knobs, long", deepOk ? "knobs together" : "needs knobs by MIDI"};
             const bool deep = proc.value("deep") > 0.5f;
-            const int cur = deep ? 3 : (int)proc.value("detail");
-            for (int i = 0; i < 4; ++i) {
+            const int cur = proc.matchOn() ? 0 : deep ? 4 : 1 + (int)proc.value("detail");
+            for (int i = 0; i < 5; ++i) {
                 const auto r = detailBox(i);
                 const bool on = i == cur, over = hov.what == H_DETAIL && hov.a == i;
                 juce::Path box;

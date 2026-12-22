@@ -69,6 +69,7 @@ public:
     std::vector<std::string> checks;   /* (RUN CHECK's findings; made when packing, before packed is set) */
 
     bool presets = false;         /* (a PRESETS run: the synth's own patches) */
+    bool match = false;           /* (SOUND MATCH: the INIT and real sounds, untouched) */
     juce::String jobText, jobName;   /* (a JOB run: the job itself, kept in the package as job.c0job) */
     /* (any thread) a SysEx message the synth sent while a program was loaded: written as sysex/program NNN.syx */
     void addDump(int program, std::vector<juce::uint8> data);

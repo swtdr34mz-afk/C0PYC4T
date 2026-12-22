@@ -59,7 +59,7 @@ void Session::add(const cc::Take &meta, std::vector<float> l, std::vector<float>
     t.r = std::move(r);
     auto mono = cc::monoOf(t);
     cc::Analysis a = cc::analyse(mono, sr, t, s, floorDb.load());
-    if (s.test == cc::T_NOISE)
+    if (s.test == cc::T_NOISE && meta.step == 0)
         floorDb = a.rmsDb;
     {
         const juce::ScopedLock sl(lock);
@@ -88,7 +88,7 @@ void Session::add(const cc::Take &meta, std::vector<float> l, std::vector<float>
     const bool mono1 = same || er < el * 0.001 || el < er * 0.001;
     const auto groupWord = s.test == cc::T_PRESET ? juce::String("preset") : juce::String(cc::groupName(s.group < 0 ? 0 : s.group, dev.isDrum()));
     const auto fname = juce::String(meta.step).paddedLeft('0', 3) + " " + safeName(groupWord).toLowerCase() + " - " + safeName(juce::String(s.name)).toLowerCase() + ".wav";
-    auto file = folder.getChildFile("wav").getChildFile(s.test == cc::T_NOISE ? juce::String("000 noise floor.wav") : fname);
+    auto file = folder.getChildFile("wav").getChildFile(s.test == cc::T_NOISE && meta.step == 0 ? juce::String("000 noise floor.wav") : fname);
     file.deleteFile();
     {
         std::unique_ptr<juce::OutputStream> os(file.createOutputStream());
@@ -373,6 +373,8 @@ juce::var Session::toJson() const
     o->setProperty("stopped", stopped.load());
     o->setProperty("noiseFloorDb", (double)floorDb.load());
     o->setProperty("clipped", clipped.load());
+    if (match)
+        o->setProperty("mode", "sound_match");
     {
         juce::Array<juce::var> ch;
         for (auto &c : checks)
@@ -668,10 +670,10 @@ juce::File Session::pack()
             for (auto &d : dumps)
                 per[d.first].append(d.second.data(), d.second.size());
             for (auto &p : per)
-                dir.getChildFile((p.first < 0 ? juce::String("unknown") : "program " + juce::String(p.first).paddedLeft('0', 3)) + ".syx").replaceWithData(p.second.getData(), p.second.getSize());
+                dir.getChildFile((p.first < 0 ? juce::String(match ? "init" : "unknown") : "program " + juce::String(p.first).paddedLeft('0', 3)) + ".syx").replaceWithData(p.second.getData(), p.second.getSize());
         }
     }
-    if (!presets) {
+    if (!presets || match) {
         const juce::ScopedLock sl(lock);
         std::vector<std::pair<cc::Step, cc::Analysis>> got;
         for (size_t i = 0; i < plan.size(); ++i)

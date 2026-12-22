@@ -1139,6 +1139,7 @@ void Panel::build()
     deep->enabled = [this] { return !proc.running() && !proc.device.isDrum() && cc::groupNeeds(proc.device, cc::G_DEEP).empty(); };
     deep->onDown = [this] {
         proc.setParam("deep", proc.value("deep") > 0.5f ? 0.0f : 1.0f);
+        proc.setParam("match", 0.0f);
         proc.deviceChanged();
     };
     knob("hold", 818.0f, 498.0f, 38.0f, dfui::KS_BLACK_POINTER, next());
@@ -1237,6 +1238,17 @@ void Panel::build()
         labels[b] = legend;
         buttons.push_back(b);
         return b;
+    };
+    /* (SOUND MATCH: what START records - the INIT and real sounds instead of the tests) */
+    auto *sm = add<Btn>(1100.0f, 668.0f, 92.0f, 22.0f, next());
+    sm->legend = "SOUND MATCH";
+    sm->ledColour = col::GREEN;
+    sm->lit = [this] { return proc.matchOn() ? 1.0f : 0.0f; };
+    sm->enabled = [this] { return !proc.running() && !proc.device.isDrum(); };
+    sm->onDown = [this] {
+        proc.setParam("match", proc.value("match") > 0.5f ? 0.0f : 1.0f);
+        proc.setParam("deep", 0.0f);
+        proc.deviceChanged();
     };
     button(1100.0f, 626.0f, 92.0f, 34.0f, "START", col::GREEN, [this] { if (say) say(proc.start()); },
            [this] { return proc.running() && !proc.checking.load() ? 1.0f : 0.0f; }, [this] { return !proc.running(); });
