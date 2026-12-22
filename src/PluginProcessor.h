@@ -81,6 +81,7 @@ public:
 
     /* ---- the run */
     cc::Runner runner;
+    std::atomic<bool> soundChanged{false};   /* (paused: the same settings came back with another sound) */
     std::shared_ptr<ccp::Session> session;
     std::vector<cc::Step> previewPlan() const;     /* (what START would play now) */
     cc::Timing timing() const;
@@ -103,6 +104,11 @@ public:
     /* PRESETS: the synth's own patches as they are (program after program: single notes, velocities, chords), and,
        where the synth sends it, each patch's SysEx - to rebuild the factory sounds. first: the program number as sent
        (0 = the bank's first), bank -1: none sent (the bank chosen on the synth), dump: cc::DumpKind */
+    /* SOUND MATCH: the INIT and real sounds as they are (cc::makeMatchPlan) */
+    bool matchOn() const { return value("match") > 0.5f && !device.isDrum(); }
+    int matchDump() const;
+    std::vector<cc::Step> matchPlan() const;
+    juce::String match();
     juce::String presets(int first, int count, int bank, int dump, const juce::String &hex);
     int presetFirst = 0, presetCount = 10, presetBank = -1, presetDump = cc::DUMP_NONE;
     juce::String presetHex;
@@ -167,6 +173,7 @@ private:
        plain patch and the run stops (START again right after: runs without it) */
     int patchChecked = 0, patchBad = 0;
     bool patchSkipNext = false, patchSkip = false;
+    bool notSameAsked = false;
     juce::String patchStopMsg;
     std::vector<std::pair<cc::Step, cc::Analysis>> mapResults;
     void finishMapCheck();
@@ -175,6 +182,12 @@ private:
     std::vector<std::pair<int, std::vector<juce::uint8>>> sysexIn;
     std::atomic<int> presetProg{-1};
     int lastDumpStep = -1;
+    int runDump = 0, dumpAsked = 0, dumpDueStep = -1;   /* (this run's dump request) */
+    juce::uint32 dumpDueAt = 0;
+    bool noDumpTold = false;
+    juce::String mapOk;                                 /* (mapSignature() of the last finished MAP CHECK) */
+    bool startAfterMap = false;
+    juce::String mapSignature() const;
     juce::String dumpRoute;
     juce::MidiBuffer out;
 

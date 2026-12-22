@@ -68,12 +68,30 @@ struct Rig {
 
 static void quickPlan(CopycatProcessor &p, std::initializer_list<int> groups)
 {
+    p.setParam("match", 0.0f);
     for (int g = 0; g < cc::kTestGroups; ++g)
         p.setParam(CopycatProcessor::gid(g), 0.0f);
     for (int g : groups)
         p.setParam(CopycatProcessor::gid(g), 1.0f);
     p.setParam("detail", 0.0f);
     p.setParam("tail", 4.0f);
+}
+
+/* START: MAP CHECK first, then the run by itself (the last line said) */
+static juce::String startRun(CopycatProcessor &p, Rig &rig)
+{
+    auto msg = p.start();
+    for (int k = 0; k < 2 && !msg.startsWith("Running"); ++k) {
+        for (int i = 0; i < 48000 * 400 / 256 && p.mapping.load(); ++i) {
+            rig.block();
+            if (i % 8 == 0)
+                p.messageThreadWork();
+        }
+        msg = p.takeMessage().fromFirstOccurrenceOf("Running", true, false);
+        if (msg.isEmpty())
+            msg = p.start();   /* (held: the simulated synth lacks a knob; again records anyway) */
+    }
+    return msg;
 }
 
 static int selftest()
@@ -96,7 +114,7 @@ static int selftest()
         check(p.checkResult.contains("dB") && !p.checkResult.contains("nothing heard"), ("level check: " + p.checkResult).toRawUTF8());
 
         /* a whole (quick) run: every step recorded, the package written */
-        auto msg = p.start();
+        auto msg = startRun(p, rig);
         check(msg.startsWith("Running"), ("start: " + msg).toRawUTF8());
         const bool done = rig.runToEnd(60.0 * 8.0);
         check(done, "the run finished and its ZIP was written");
@@ -168,6 +186,37 @@ static int selftest()
         }
     }
     {
+        /* SOUND MATCH: the INIT after a GO, the programs, the moving knobs; a package marked as such */
+        CopycatProcessor p;
+        p.setPlayConfigDetails(2, 2, 48000.0, 256);
+        p.prepareToPlay(48000.0, 256);
+        p.label = "SELFTEST MATCH";
+        p.setParam("match", 1.0f);
+        p.presetFirst = 3, p.presetCount = 2;
+        Rig rig(p);
+        const auto msg = p.start();
+        check(msg.startsWith("SOUND MATCH"), ("sound match: " + msg).toRawUTF8());
+        int gos = 0;
+        for (int i = 0; i < 48000 * 300 / 256 && !(p.session != nullptr && p.session->packed.load()); ++i) {
+            rig.block();
+            if (i % 8 == 0)
+                p.messageThreadWork();
+            if (p.waiting() && i % 64 == 0)
+                p.go(), ++gos;
+            if (!p.running())
+                juce::Thread::sleep(1);
+        }
+        auto s = p.session;
+        check(s != nullptr && s->packed.load() && s->finished.load() == (int)s->plan.size(), "sound match: every step recorded and packed");
+        check(gos >= 1, "sound match: waits for the INIT to be loaded");
+        if (s != nullptr) {
+            auto prof = juce::JSON::parse(s->folder.getChildFile("profile.json"));
+            check(prof.getProperty("mode", "").toString() == "sound_match", "sound match: marked in profile.json");
+            s->folder.deleteRecursively();
+            p.lastZip.deleteFile();
+        }
+    }
+    {
         /* STOP in the middle: idle, the finished steps packed */
         CopycatProcessor p;
         p.setPlayConfigDetails(2, 2, 48000.0, 256);
@@ -175,7 +224,7 @@ static int selftest()
         p.label = "SELFTEST STOP";
         quickPlan(p, {cc::G_FILTER});
         Rig rig(p);
-        p.start();
+        startRun(p, rig);
         for (int i = 0; i < 48000 * 6 / 256; ++i) {
             rig.block();
             if (i % 16 == 0)
@@ -222,11 +271,12 @@ static bool writePng(const juce::Image &img, const juce::String &path)
 static void demo(CopycatProcessor &proc, Rig &rig, double seconds)
 {
     proc.label = "REV2 16 #2041";
+    proc.setParam("match", 0.0f);
     proc.setParam("detail", 1.0f);
     for (int g = 0; g < cc::kTestGroups; ++g)
         proc.setParam(CopycatProcessor::gid(g), g == cc::G_DRIVE ? 0.0f : 1.0f);
     proc.setParam(CopycatProcessor::gid(cc::G_WAVES), 0.0f);
-    proc.start();
+    startRun(proc, rig);
     const int blocks = (int)(seconds * 48000.0 / 256.0);
     for (int i = 0; i < blocks; ++i) {
         rig.block();
@@ -390,6 +440,8 @@ int main(int argc, char **argv)
 
     juce::String out = argc > 1 ? argv[1] : "c0pyc4t.png";
     float scale = argc > 2 ? (float)std::atof(argv[2]) : 1.0f;
+    if (std::getenv("MATCH") != nullptr)
+        proc.setParam("match", 1.0f), proc.deviceChanged();
     if (std::getenv("DEEP") != nullptr) {   /* (RECORD with DEEP SCAN chosen) */
         proc.setParam("deep", 1.0f);
         proc.setParam("detail", 2.0f);

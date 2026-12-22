@@ -14,6 +14,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_core/juce_core.h>
 #include <atomic>
+#include <map>
 #include <memory>
 
 namespace ccp
@@ -64,8 +65,11 @@ public:
     std::atomic<float> floorDb{-90.0f};
     std::atomic<bool> stopped{false}, packed{false}, packing{false};
     std::atomic<bool> clipped{false};
+    std::atomic<int> notSame{0};  /* (repeats of the same settings that came back with another sound) */
+    std::vector<std::string> checks;   /* (RUN CHECK's findings; made when packing, before packed is set) */
 
     bool presets = false;         /* (a PRESETS run: the synth's own patches) */
+    bool match = false;           /* (SOUND MATCH: the INIT and real sounds, untouched) */
     juce::String jobText, jobName;   /* (a JOB run: the job itself, kept in the package as job.c0job) */
     /* (any thread) a SysEx message the synth sent while a program was loaded: written as sysex/program NNN.syx */
     void addDump(int program, std::vector<juce::uint8> data);
@@ -86,6 +90,7 @@ private:
     mutable juce::CriticalSection lock;
     std::vector<StepResult> res;
     int ref = -1, noiseRef = -1;
+    std::map<std::string, int> sameFirst;   /* (sameSoundKey: the first step that had it) */
     std::vector<std::pair<int, std::vector<juce::uint8>>> dumps;
     std::atomic<int> last{-1};
     juce::var toJson() const;

@@ -1120,6 +1120,10 @@ std::vector<Step> makePlan(const Device &d, const std::array<bool, kGroups> &gro
                     s.sets.push_back({R_FENV_S, 1.0f});
                 else
                     s.sets.push_back({R_FENV_D, 1.0f});
+                /* a fixed hold here too: early in a slow attack the filter is still shut and the level stands still, which
+                   read as settled (a Take 5's attack at 100 % was cut off after half a second) */
+                s.holdUntil = U_FIXED;
+                s.holdS = std::min(maxT, 0.6f + 25.0f * v * v * v);
                 s.x = v;
                 s.name = "FILTER ATTACK " + percent(v);
                 add(s);
@@ -1291,6 +1295,31 @@ std::vector<Step> makePlan(const Device &d, const std::array<bool, kGroups> &gro
                         s.name = "DRIVE " + percent(v) + "  RESO " + percent(dr) + "  CUTOFF " + percent(cut);
                         add(s);
                     }
+    }
+
+    /* the same plain note again and again through the run: if it comes back different, something moved (RUN CHECK) */
+    bool anyHand = false;
+    for (int r = 0; r < kRoles; ++r)
+        anyHand = anyHand || manual(r);
+    if (!anyHand && plan.size() > 20) {
+        std::vector<Step> with;
+        int refs = 0;
+        for (size_t i = 0; i < plan.size(); ++i) {
+            with.push_back(plan[i]);
+            if (i % 24 == 0 || i + 1 == plan.size()) {
+                Step s;
+                s.test = T_DANCHOR;
+                s.group = G_DRIFT;
+                withSaw(s);
+                s.note = 48;
+                s.holdS = 0.6f * hs;
+                s.tailS = 0.25f;
+                s.x = (float)refs;
+                s.name = "REFERENCE " + std::to_string(++refs);
+                with.push_back(s);
+            }
+        }
+        plan = std::move(with);
     }
 
     /* knobs turned by hand: a step waits for GO when one of them is to be somewhere else than in the step before */
@@ -1833,7 +1862,7 @@ void Runner::finishStep(bool truncated)
         auto &t = slots[(size_t)slot];
         t.length = recPos;
         t.truncated = truncated;
-        if (steps[(size_t)cur].test == T_NOISE && noiseN > 0)
+        if (steps[(size_t)cur].test == T_NOISE && cur == 0 && noiseN > 0)   /* (SOUND MATCH's later silences may hold a drone) */
             floorDb = std::max(-120.0f, toDb(noiseAcc / (double)noiseN));
         slotState[(size_t)slot] = 2;
         slot = -1;
@@ -2006,7 +2035,10 @@ void Runner::process(const float *const *in, int nch, int n, MidiSink &out)
             } else if (phase == P_HOLD) {
                 stepProgress = 0.75f * (float)phasePos / (float)phaseLen;
                 /* a knob turned while the note is held: a new value every 5 ms */
-                if ((s.sweepRole >= 0 || s.sweepRole2 >= 0) && phasePos % std::max(1, (int)(sr * 0.005)) == 1) {
+                /* (two NRPN knobs at once: every 12 ms, eight messages are more than a 5-pin MIDI cable takes in 5) */
+                const bool heavy = s.sweepRole >= 0 && s.sweepRole2 >= 0 &&
+                                   (dev.ctl[(size_t)s.sweepRole].kind == K_NRPN || dev.ctl[(size_t)s.sweepRole2].kind == K_NRPN);
+                if ((s.sweepRole >= 0 || s.sweepRole2 >= 0) && phasePos % std::max(1, (int)(sr * (heavy ? 0.012 : 0.005))) == 1) {
                     const float f = (float)phasePos / (float)phaseLen;
                     auto turn = [&](int role, float from, float to, float cycles, int &last) {
                         if (role < 0)
@@ -2540,6 +2572,43 @@ Analysis analyse(const std::vector<float> &x, double sr, const Take &t, const St
         }
     }
 
+    if (s.test == T_FENV_A) {
+        /* how long the filter opens: by the sound's upper edge (99.5 % of its energy, the highs lifted), not by the
+           level - a low note is at full level long before the filter is open. The time to 90 % of the way, in octaves */
+        const int nf = 4096, step = std::max(1, (int)(sr * 0.01)), from = kon * hop;
+        std::vector<float> edge;
+        std::vector<std::complex<float>> b((size_t)nf);
+        const int bMax = std::min(nf / 2 - 1, (int)(16000.0 * nf / sr));
+        for (int p = from; p + nf <= t.noteOff; p += step) {
+            for (int i = 0; i < nf; ++i)
+                b[(size_t)i] = {x[(size_t)(p + i)] * (0.5f - 0.5f * std::cos(2.0f * PI * (float)i / (float)(nf - 1))), 0.0f};
+            fft(b);
+            double sum = 0.0, acc = 0.0;
+            std::vector<double> pw((size_t)bMax + 1, 0.0);
+            double top = 0.0;
+            for (int k = 2; k <= bMax; ++k)
+                top = std::max(top, (double)std::norm(b[(size_t)k]));
+            for (int k = 2; k <= bMax; ++k)   /* (the noise floor, 60 dB down, is not the sound's edge) */
+                if (const double q = (double)std::norm(b[(size_t)k]); q > top * 1.0e-6)
+                    sum += pw[(size_t)k] = q * (double)k * (double)k;
+            int k = 2;
+            for (; k < bMax && acc < 0.995 * sum; ++k)
+                acc += pw[(size_t)k];
+            edge.push_back(std::log2((float)k));
+        }
+        if (edge.size() >= 8) {
+            const float lo = edge.front(), hi = percentile(edge, 0.95f);
+            if (hi - lo > 0.5f)
+                for (size_t i = 0; i < edge.size(); ++i)
+                    if (edge[i] >= lo + 0.9f * (hi - lo)) {
+                        a.riseMs = (float)((double)i * step + 0.5 * nf) * 1000.0f / (float)sr;
+                        /* (still opening in the last tenth of the note: longer than it was held) */
+                        a.truncated = a.truncated || i + edge.size() / 10 >= edge.size();
+                        break;
+                    }
+        }
+    }
+
     /* the steady part: from a quarter into the note (at least 80 ms after the start) to just before the note off */
     const int sOn = kon * hop;
     const int holdLen = t.noteOff - sOn;
@@ -3036,6 +3105,147 @@ std::vector<MapCheckLine> evaluateMapCheck(const Device &d, const std::vector<st
                     l.hint = "Fix CUTOFF first (this one is checked with the filter partly closed), then MAP CHECK again";
     return out;
 }
+
+/* ========================================================================================== RUN CHECK === */
+std::string mappingClash(const Device &d)
+{
+    auto num = [](const Control &c) { return std::string(kindName(c.kind)) + " " + std::to_string(c.number); };
+    for (int a = 0; a < kRoles; ++a) {
+        const Control &x = d.ctl[(size_t)a];
+        if (!x.sendable())
+            continue;
+        for (int b = a + 1; b < kRoles; ++b) {
+            const Control &y = d.ctl[(size_t)b];
+            if (y.kind == x.kind && y.number == x.number)
+                return std::string(roleName(a)) + " and " + roleName(b) + " are both on " + num(x);
+        }
+        for (auto &f : d.fixed)
+            if (f.kind == x.kind && f.number == x.number)
+                return std::string(roleName(a)) + " and the fixed setting " + f.label + " are both on " + num(x);
+    }
+    return {};
+}
+
+std::string sameSoundKey(const Device &d, const Step &s)
+{
+    if (s.note < 0 || s.keepPatch || s.mute || s.sweepRole >= 0 || s.sweepRole2 >= 0 || s.test == T_NOISE)
+        return {};
+    std::string k = std::to_string(s.note) + "v" + std::to_string(s.velocity) + "h" + std::to_string((int)std::lround(s.holdS * 100.0f)) + "u" +
+                    std::to_string(s.holdUntil) + "c" + std::to_string(s.volume);
+    for (int c : s.chord)
+        k += "+" + std::to_string(c);
+    std::array<float, kRoles> want;
+    for (int r = 0; r < kRoles; ++r)
+        want[(size_t)r] = d.ctl[(size_t)r].base;
+    for (auto &st : s.sets)
+        want[(size_t)st.role] = st.v;
+    for (int r = 0; r < kRoles; ++r)
+        if (d.ctl[(size_t)r].used())
+            k += "," + std::to_string(r == R_WAVE && !d.waves.empty() ? (int)std::lround(want[(size_t)r]) : d.ctl[(size_t)r].raw(want[(size_t)r]));
+    const auto knobs = [&](const Control &c, int i) {
+        float v = c.base;
+        for (auto &st : s.dsets)
+            if (st.role == i)
+                v = st.v;
+        k += ";" + std::to_string(c.raw(v));
+    };
+    if (s.voice >= 0 && s.voice < (int)d.drums.size()) {
+        k += "V" + std::to_string(s.voice);
+        const auto &v = d.drums[(size_t)s.voice];
+        for (int i = 0; i < (int)v.params.size(); ++i)
+            knobs(v.params[(size_t)i].ctl, i);
+    }
+    if (s.machine >= 0 && s.machine < (int)d.machines.size()) {
+        k += "M" + std::to_string(s.machine);
+        const auto &m = d.machines[(size_t)s.machine];
+        for (int i = 0; i < (int)m.params.size(); ++i)
+            knobs(m.params[(size_t)i].ctl, i);
+    }
+    return k;
+}
+
+float soundDistance(const Analysis &a, const Analysis &b)
+{
+    if (a.silent || b.silent)
+        return a.silent == b.silent ? 0.0f : 99.0f;
+    float top = -200.0f;
+    for (int k = 0; k < kBands; ++k)
+        top = std::max(top, std::max(a.bands[(size_t)k], b.bands[(size_t)k]));
+    float sum = 0.0f;
+    int n = 0;
+    for (int k = 0; k < kBands; ++k) {
+        /* (down to 45 dB under the loudest band: below that it is the noise floor) */
+        const float x = std::max(a.bands[(size_t)k], top - 45.0f), y = std::max(b.bands[(size_t)k], top - 45.0f);
+        if (x > top - 44.9f || y > top - 44.9f)
+            sum += std::fabs(x - y), ++n;
+    }
+    return n > 0 ? sum / (float)n : 0.0f;
+}
+
+std::vector<std::string> runCheck(const Device &d, const std::vector<std::pair<Step, Analysis>> &results)
+{
+    std::vector<std::string> out;
+    if (auto c = mappingClash(d); !c.empty())
+        out.push_back("MAPPING: " + c + ": one overwrites the other. LEARN the wrong one again and record anew");
+    /* the same settings, a different sound */
+    {
+        std::vector<std::pair<std::string, size_t>> first;
+        int compared = 0, off = 0;
+        std::string where;
+        for (size_t i = 0; i < results.size(); ++i) {
+            const auto key = sameSoundKey(d, results[i].first);
+            if (key.empty() || !results[i].second.valid)
+                continue;
+            size_t at = results.size();
+            for (auto &f : first)
+                if (f.first == key)
+                    at = f.second;
+            if (at == results.size()) {
+                first.push_back({key, i});
+                continue;
+            }
+            ++compared;
+            if (soundDistance(results[at].second, results[i].second) > kSameSoundDb) {
+                ++off;
+                if (where.empty())
+                    where = results[at].first.name + " / " + results[i].first.name;
+            }
+        }
+        if (off > 0)
+            out.push_back("NOT THE SAME TWICE: " + std::to_string(off) + " of " + std::to_string(compared) +
+                          " repeats came back with a different sound (first: " + where + "). A knob moved, a wrong LEARN, or a random / free mod is on");
+    }
+    /* a knob of a machine that does nothing over the top of its way (a list of values, taken by number) */
+    for (int mi = 0; mi < (int)d.machines.size(); ++mi)
+        for (int pi = 0; pi < (int)d.machines[(size_t)mi].params.size(); ++pi) {
+            const auto &p = d.machines[(size_t)mi].params[(size_t)pi];
+            if (p.steps > 1)
+                continue;
+            std::vector<std::pair<float, const Analysis *>> pts;
+            for (auto &r : results)
+                if (r.first.test == T_MKNOB && r.first.machine == mi && (int)r.first.y == pi && r.second.valid)
+                    pts.push_back({r.first.x, &r.second});
+            if (pts.size() < 5)
+                continue;
+            std::sort(pts.begin(), pts.end(), [](auto &a, auto &b) { return a.first < b.first; });
+            size_t from = pts.size() - 1;
+            while (from > 0 && soundDistance(*pts[from - 1].second, *pts.back().second) < 0.7f)
+                --from;
+            if (from > 0 && pts[from].first <= 0.5f)
+                out.push_back(d.machines[(size_t)mi].name + " " + p.name + ": nothing changes above " + percent(pts[from].first) +
+                              ". It looks like a knob with steps: its positions need recording one by one");
+        }
+    int clip = 0, silent = 0, notes = 0;
+    for (auto &r : results)
+        if (r.first.note >= 0 && r.second.valid)
+            ++notes, clip += r.second.clipped ? 1 : 0, silent += r.second.silent ? 1 : 0;
+    if (clip > 0)
+        out.push_back("CLIPPED: " + std::to_string(clip) + " of " + std::to_string(notes) + " recordings. Less input gain");
+    if (notes > 0 && silent * 5 > notes)
+        out.push_back("SILENT: " + std::to_string(silent) + " of " + std::to_string(notes) + " recordings");
+    return out;
+}
+
 /* ============================================================================================ PRESETS === */
 const std::vector<PresetTake> &presetTakes()
 {
@@ -3086,6 +3296,85 @@ std::vector<Step> makePresetPlan(int first, int count, int bank, const Timing &t
         }
         if (first + p >= 127)
             break;
+    }
+    return plan;
+}
+
+std::vector<Step> makeMatchPlan(const Device &d, bool byProgram, int first, int count, int bank, const Timing &t)
+{
+    std::vector<Step> plan;
+    if (d.isDrum())
+        return plan;
+    struct Tk {
+        const char *name;
+        std::vector<int> notes;
+        int velocity;
+        float hold;
+    };
+    static const std::vector<Tk> tk{{"C2", {36}, 100, 2.0f},       {"C3", {48}, 100, 2.0f}, {"C4", {60}, 100, 1.5f},          {"C3 SOFT", {48}, 40, 1.0f},
+                                    {"C3 HARD", {48}, 127, 1.0f}, {"C3 STAB", {48}, 110, 0.12f}, {"C MINOR", {48, 55, 60, 63}, 100, 2.5f}};
+    const float tail = std::clamp(t.maxTailS, 1.0f, 5.0f);
+    /* the sound itself: a moment of silence first (loaded, its SysEx asked for; the noise floor), then the notes */
+    auto sound = [&](const std::string &label, const std::string &prompt, int program, bool drum) {
+        Step q;
+        q.test = T_NOISE, q.group = -1, q.keepPatch = true, q.note = -1;
+        q.name = label + " LOADED";
+        q.program = program, q.bank = bank;
+        q.settleS = 1.0f, q.holdS = 1.0f, q.tailS = 0.0f;
+        q.firstOfPreset = true;
+        q.x = (float)program;
+        if (!prompt.empty())
+            q.manual = true, q.prompt = prompt;
+        plan.push_back(q);
+        for (auto &k : tk) {
+            if (drum && k.notes.size() > 1)
+                continue;
+            Step s;
+            s.test = T_PRESET, s.group = -1, s.keepPatch = true;   /* (no program change again: it is loaded) */
+            s.note = k.notes.front();
+            s.chord.assign(k.notes.begin() + 1, k.notes.end());
+            s.velocity = k.velocity;
+            s.holdS = drum ? 0.1f : k.hold * std::max(0.25f, t.holdScale);
+            s.tailS = tail, s.tailUntil = U_SILENCE;
+            s.x = (float)program;
+            s.name = label + " " + k.name;
+            plan.push_back(s);
+        }
+    };
+    if (!d.machines.empty())
+        for (auto &m : d.machines)
+            sound("INIT " + m.name, m.prompt + ". Turn nothing: its fresh INIT is recorded as it is", -1, m.drum);
+    else
+        sound("INIT", "Load the INIT program fresh on the synth and turn nothing, then GO", -1, false);
+    count = std::max(0, count);
+    if (!byProgram) {
+        static const char *kind[6] = {"a BASS", "a PAD", "a LEAD", "a PLUCK", "BRASS or STRINGS", "your FAVOURITE"};
+        for (int i = 0; i < std::min(count, 6); ++i)
+            sound("SOUND " + std::to_string(i + 1), std::string("Load ") + kind[i] + " on the synth, take a photo of its settings, then GO", -1, false);
+        return plan;
+    }
+    const int last = std::min(127, first + count - 1);
+    auto label = [](int p) {
+        char b[24];
+        std::snprintf(b, sizeof b, "PROGRAM %03d", p);
+        return std::string(b);
+    };
+    for (int p = std::max(0, first); p <= last; ++p)
+        sound(label(p), {}, p, false);
+    for (int r : {R_CUTOFF, R_RESO, R_DRIVE}) {
+        if (!d.ctl[(size_t)r].sendable() || last <= first)
+            continue;
+        for (int p = std::max(0, first); p <= last; ++p) {
+            Step s;
+            s.test = T_PRESET, s.group = -1, s.keepPatch = true;
+            s.program = p, s.bank = bank, s.settleS = 1.0f;
+            s.note = 36, s.velocity = 100;
+            s.holdS = 4.0f, s.tailS = 0.5f;
+            s.sweepRole = r, s.sweepFrom = 0.0f, s.sweepTo = 1.0f, s.sweepCycles = 1.0f;
+            s.x = (float)p;
+            s.name = label(p) + " MOVING " + roleName(r);
+            plan.push_back(s);
+        }
     }
     return plan;
 }
@@ -3161,8 +3450,19 @@ std::vector<Step> makeJobPlan(const std::vector<JobItem> &items, const Timing &t
 
 const char *dumpName(int k)
 {
-    static const char *n[kDumpKinds] = {"NO DUMP", "PROPHET REV2", "PROPHET 6", "TRIGON-6", "OWN (HEX)"};
+    static const char *n[kDumpKinds] = {"NO DUMP", "PROPHET REV2", "PROPHET 6", "TRIGON-6", "OWN (HEX)", "TAKE 5"};
     return k >= 0 && k < kDumpKinds ? n[k] : "?";
+}
+
+int dumpForDevice(const std::string &n)
+{
+    if (n == "SEQUENTIAL TAKE 5")
+        return DUMP_TAKE5;
+    if (n == "SEQUENTIAL PROPHET 6")
+        return DUMP_PROPHET6;
+    if (n == "PROPHET REV2")
+        return DUMP_REV2;
+    return DUMP_NONE;
 }
 
 std::vector<uint8_t> dumpRequest(int kind, int bank, int program, const std::string &custom)
@@ -3173,6 +3473,7 @@ std::vector<uint8_t> dumpRequest(int kind, int bank, int program, const std::str
     case DUMP_REV2: return {0xF0, 0x01, 0x2F, 0x06, 0xF7};
     case DUMP_PROPHET6: return {0xF0, 0x01, 0x2D, 0x06, 0xF7};
     case DUMP_TRIGON6: return {0xF0, 0x01, 0x33, 0x06, 0xF7};
+    case DUMP_TAKE5: return {0xF0, 0x01, 0x35, 0x06, 0xF7};
     case DUMP_CUSTOM: {
         std::vector<uint8_t> out;
         std::string tok;

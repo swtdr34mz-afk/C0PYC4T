@@ -36,6 +36,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout CopycatProcessor::layout()
     }
     l.add(std::make_unique<AudioParameterBool>(ParameterID{"monitor", 1}, "Monitor", true));
     l.add(std::make_unique<AudioParameterBool>(ParameterID{"deep", 1}, "Deep scan", false));
+    l.add(std::make_unique<AudioParameterBool>(ParameterID{"match", 1}, "Sound match", true));
     for (int g = 0; g < cc::kTestGroups; ++g)
         l.add(std::make_unique<AudioParameterBool>(ParameterID{gid(g), 1}, juce::String("Test ") + cc::groupName(g), true));
     return l;
@@ -425,6 +426,8 @@ cc::Timing CopycatProcessor::timing() const
 
 std::vector<cc::Step> CopycatProcessor::previewPlan() const
 {
+    if (matchOn())
+        return matchPlan();
     /* (DEEP SCAN only where its knobs go by MIDI; a synth with knobs by hand records the normal tests instead) */
     if (value("deep") > 0.5f && !device.isDrum() && cc::groupNeeds(device, cc::G_DEEP).empty())
         return cc::makeDeepPlan(device, (int)value("detail"), timing());
@@ -432,6 +435,56 @@ std::vector<cc::Step> CopycatProcessor::previewPlan() const
     for (int i = 0; i < cc::kTestGroups; ++i)
         g[(size_t)i] = value(gid(i)) > 0.5f;
     return cc::makePlan(device, g, (int)value("detail"), timing());
+}
+
+int CopycatProcessor::matchDump() const
+{
+    /* the synth's own request; else the one chosen under PRESETS (its hex) */
+    const int k = cc::dumpForDevice(device.name);
+    return k != cc::DUMP_NONE ? k : presetDump == cc::DUMP_CUSTOM ? presetDump : (int)cc::DUMP_NONE;
+}
+
+std::vector<cc::Step> CopycatProcessor::matchPlan() const
+{
+    return cc::makeMatchPlan(device, matchDump() != cc::DUMP_NONE && device.machines.empty(), presetFirst, juce::jmin(presetCount, 32), presetBank, timing());
+}
+
+/* what a MAP CHECK stands for: this device on this port and channel */
+juce::String CopycatProcessor::mapSignature() const
+{
+    return juce::String(outPort) + "|" + juce::String(channel.load()) + "|" + juce::JSON::toString(ccp::deviceToVar(device), true);
+}
+
+juce::String CopycatProcessor::match()
+{
+    if (outPort.isNotEmpty() && !portOut.isOpen() && !portOut.use(outPort))
+        return "The MIDI port " + outPort + " could not be opened (in use by the DAW?)";
+    const int dump = matchDump();
+    /* the sounds' data comes back from the synth: its own MIDI in, if none is chosen */
+    if (dump != cc::DUMP_NONE && inPort.isEmpty() && outPort.isNotEmpty() && ccp::PortIn::available().contains(outPort))
+        setInPort(outPort);
+    const auto t = timing();
+    auto plan = matchPlan();
+    if (plan.empty())
+        return "SOUND MATCH is for synths; a drum machine: the normal tests";
+    const auto route = outPort.isEmpty() ? juce::String("DAW MIDI out") : "port " + outPort;
+    session = std::make_shared<ccp::Session>(device, plan, t, (int)value("detail"), sr, channel.load(), label, route, JucePlugin_VersionString);
+    session->presets = true, session->match = true;
+    {
+        const juce::ScopedLock sl(sysexLock);
+        sysexIn.clear();
+    }
+    runDump = dump, dumpRoute = outPort;
+    dumpsGot = 0, lastDumpStep = -1, presetProg = -1, dumpDueStep = -1, dumpAsked = 0, noDumpTold = false;
+    checkMode = false, mapMode = false;
+    presetMode = true;
+    if (!runner.start(device, plan, channel.load(), t)) {
+        presetMode = false;
+        session.reset();
+        return "Could not start (the audio is not running?)";
+    }
+    wasRunning = true;
+    return "SOUND MATCH: about " + timeText(cc::estimateSeconds(plan, t)) + ". Load INIT on the synth, turn nothing, then GO";
 }
 
 void CopycatProcessor::deviceChanged()
@@ -447,7 +500,17 @@ juce::String CopycatProcessor::start()
         return "Already running";
     if (session != nullptr && session->pending.load() > 0)
         return "Still writing the last recordings, a moment";
+    if (const auto clash = cc::mappingClash(device); !clash.empty())
+        return "Not started: " + juce::String(clash) + ". One overwrites the other. LEARN the wrong one again";
+    if (matchOn())
+        return match();
     auto plan = previewPlan();
+    if (plan.size() > 1 && mapOk != mapSignature()) {
+        /* first: does every knob reach the synth? (a whole run where the filter never moved is useless) */
+        auto m = mapCheck();
+        startAfterMap = mapping.load();
+        return startAfterMap ? m + " Then the run starts by itself." : m;
+    }
     if (plan.size() <= 1)
         return "No test can run: tell C0PYC4T at least the synth's CUTOFF (click its row, or LEARN; BY HAND is fine too)";
     if (outPort.isNotEmpty() && !portOut.isOpen() && !portOut.use(outPort))
@@ -465,6 +528,7 @@ juce::String CopycatProcessor::start()
     const auto route = outPort.isEmpty() ? juce::String("DAW MIDI out") : "port " + outPort;
     session = std::make_shared<ccp::Session>(device, plan, t, (int)value("detail"), sr, channel.load(), label, route, JucePlugin_VersionString);
     checkMode = false, mapMode = false, presetMode = false;
+    notSameAsked = false;
     patchChecked = patchBad = 0;
     patchSkip = patchSkipNext || device.isDrum() || !device.machines.empty();   /* (an FM machine rarely sits on the note) */
     patchSkipNext = false;
@@ -568,8 +632,8 @@ juce::String CopycatProcessor::job(const juce::File &f)
         const juce::ScopedLock sl(sysexLock);
         sysexIn.clear();
     }
-    presetDump = cc::DUMP_NONE;
-    dumpsGot = 0, lastDumpStep = -1, presetProg = -1;
+    runDump = cc::DUMP_NONE;
+    dumpsGot = 0, lastDumpStep = -1, presetProg = -1, dumpDueStep = -1;
     checkMode = false, mapMode = false;
     presetMode = true;
     if (!runner.start(dev, plan, channel.load(), t)) {
@@ -611,7 +675,8 @@ juce::String CopycatProcessor::presets(int first, int count, int bank, int dump,
         sysexIn.clear();
     }
     dumpsGot = 0;
-    lastDumpStep = -1;
+    runDump = presetDump;
+    lastDumpStep = -1, dumpDueStep = -1;
     presetProg = -1;
     checkMode = false, mapMode = false;
     presetMode = true;
@@ -637,6 +702,8 @@ juce::String CopycatProcessor::mapCheck()
 {
     if (running())
         return "Wait until the run is done";
+    if (const auto clash = cc::mappingClash(device); !clash.empty())
+        return "MAP CHECK: " + juce::String(clash) + ". One overwrites the other. LEARN the wrong one again";
     auto plan = cc::makeMapCheckPlan(device, timing());
     if (plan.empty())
         return "MAP CHECK: nothing to check";
@@ -675,6 +742,16 @@ void CopycatProcessor::finishMapCheck()
     mapBad = bad;
     mapReportSerial++;
     message = bad == 0 && !stopped ? "MAP CHECK: all good" : "MAP CHECK: " + juce::String(bad) + " to look at";
+    /* (checked once per device, port and channel; with something to look at, the next START runs anyway: the user's call) */
+    if (!stopped)
+        mapOk = mapSignature();
+    if (startAfterMap) {
+        startAfterMap = false;
+        if (bad == 0 && !stopped)
+            message = "MAP CHECK: all good. " + start();
+        else if (!stopped)
+            message = "START held: " + juce::String(bad) + " to look at in the MAP CHECK report. Fix it, or START again to record anyway";
+    }
 }
 
 juce::String CopycatProcessor::levelCheck()
@@ -743,12 +820,25 @@ void CopycatProcessor::messageThreadWork()
     if (presetMode.load()) {
         const int si = runner.stepIndex.load();
         const auto &pl = runner.plan();
-        if (running() && si >= 0 && si < (int)pl.size() && si != lastDumpStep && pl[(size_t)si].firstOfPreset) {
-            lastDumpStep = si;
-            presetProg = pl[(size_t)si].program;
-            if (presetDump != cc::DUMP_NONE && dumpRoute.isNotEmpty()) {
-                const auto rq = cc::dumpRequest(presetDump, presetBank, pl[(size_t)si].program, presetHex.toStdString());
-                portOut.sendSysex(std::vector<juce::uint8>(rq.begin(), rq.end()));
+        if (running() && !waiting() && si >= 0 && si < (int)pl.size() && si != lastDumpStep && pl[(size_t)si].firstOfPreset) {
+            /* (half a second after the program change / the GO: the patch is loaded, and the request does not overtake it) */
+            const auto now = juce::Time::getMillisecondCounter();
+            if (dumpDueStep != si)
+                dumpDueStep = si, dumpDueAt = now + 500;
+            else if (now >= dumpDueAt) {
+                lastDumpStep = si;
+                presetProg = pl[(size_t)si].program;
+                if (runDump != cc::DUMP_NONE && dumpRoute.isNotEmpty()) {
+                    /* two sounds asked for and nothing came back: say so now, not after the run */
+                    if (session != nullptr && session->match && dumpAsked >= 2 && dumpsGot == 0 && !noDumpTold) {
+                        noDumpTold = true;
+                        runner.setPaused(true);
+                        message = "PAUSED: the synth does not send its sounds' data. Set MIDI IN to the synth, and SysEx to USB on the synth. Then STOP and START again (GO ON records without it)";
+                    }
+                    const auto rq = cc::dumpRequest(runDump, presetBank, pl[(size_t)si].program, presetHex.toStdString());
+                    portOut.sendSysex(std::vector<juce::uint8>(rq.begin(), rq.end()));
+                    ++dumpAsked;
+                }
             }
         }
         std::vector<std::pair<int, std::vector<juce::uint8>>> got;
@@ -870,6 +960,15 @@ void CopycatProcessor::messageThreadWork()
             s->pending--;
         });
     }
+    if (!runner.isPaused())
+        soundChanged = false;
+    /* the same settings gave another sound, twice: pause once and say so, instead of recording an hour of it */
+    if (auto s = session; s != nullptr && running() && !checkMode && !presetMode && !notSameAsked && s->notSame.load() >= 2) {
+        notSameAsked = true;
+        soundChanged = true;
+        runner.setPaused(true);
+        message = "PAUSED: the same note with the same settings came back with a different sound. Was a knob moved, or is a wrong knob LEARNED? MAP CHECK helps. GO ON records on";
+    }
     if (wasRunning && !running()) {
         wasRunning = false;
         if (checkMode && mapMode && mapping.load())
@@ -896,6 +995,8 @@ void CopycatProcessor::messageThreadWork()
                 message = patchStopMsg;   /* (the few steps it made are not worth sending) */
             else
                 message = (s->stopped.load() ? "Stopped. Package of the finished steps: " : "Done! Package ready: ") + lastZip.getFileName();
+            if (!s->checks.empty() && patchStopMsg.isEmpty())
+                message << "  -  RUN CHECK: " << juce::String(s->checks.front()) << (s->checks.size() > 1 ? " (more in report.html)" : "");
             if (s->presets) {
                 message << "  (" << juce::String(s->dumpCount()) << " SysEx " << (s->dumpCount() == 1 ? "message" : "messages") << ")";
                 presetMode = false;

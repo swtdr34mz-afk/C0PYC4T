@@ -673,6 +673,86 @@ int main()
         }
     }
 
+    /* RUN CHECK: a clean run is clean; LFO AMOUNT learned on CUTOFF's number (it happened on a Take 5) is found, by the
+       mapping and by the sound */
+    {
+        bool clean = true;
+        for (auto &d : builtInDevices())
+            if (auto c = mappingClash(d); !c.empty())
+                std::printf("      %s: %s\n", d.name.c_str(), c.c_str()), clean = false;
+        check(clean, "no built-in device has two knobs on one number");
+        std::array<bool, kGroups> g{};
+        g[G_WAVES] = g[G_AMP] = g[G_DRIFT] = g[G_FILTER] = true;
+        auto once = [&](const Device &d) {
+            Model mm;
+            const auto pl = makePlan(d, g, D_NORMAL, tm);
+            std::vector<std::pair<Step, Analysis>> rs;
+            for (auto &r : run(mm, d, pl, tm))
+                rs.push_back({r.step, r.a});
+            return runCheck(d, rs);
+        };
+        const auto good = once(rev2);
+        for (auto &l : good)
+            std::printf("      %s\n", l.c_str());
+        check(good.empty(), "RUN CHECK: a clean run has nothing to say", (double)good.size());
+        auto wrong = rev2;
+        wrong.ctl[R_LFO_AMT].number = wrong.ctl[R_CUTOFF].number;
+        wrong.ctl[R_LFO_AMT].lo = 80, wrong.ctl[R_LFO_AMT].hi = 164;
+        check(!mappingClash(wrong).empty(), "RUN CHECK: two knobs on one number found");
+        const auto bad = once(wrong);
+        for (auto &l : bad)
+            std::printf("      %s\n", l.c_str());
+        check(bad.size() >= 2 && bad[1].rfind("NOT THE SAME TWICE", 0) == 0, "RUN CHECK: the same settings, another sound: found");
+    }
+    /* the filter envelope's attack: held to its end, timed by the filter, not by the level */
+    {
+        std::array<bool, kGroups> g{};
+        g[G_FENV] = true;
+        Model mm;
+        for (auto &r : run(mm, rev2, makePlan(rev2, g, D_NORMAL, tm), tm))
+            if (r.step.test == T_FENV_A) {
+                const double want = Model::attackMs(r.step.x);
+                std::printf("      filter attack %3.0f %%: %7.0f ms   (model %7.0f ms)\n", r.step.x * 100.0, r.a.riseMs, want);
+                if (r.step.x > 0.35f)
+                    check(r.a.riseMs > 0.75 * want && r.a.riseMs < 1.15 * want, "filter attack: near the model's", r.a.riseMs / want);
+            }
+    }
+
+    /* SOUND MATCH: the INIT untouched after a GO, the programs, one knob moving; no setting ever sent; the same program
+       never twice in a row where it has to bring the sound back */
+    {
+        const auto pl = makeMatchPlan(rev2, true, 0, 10, -1, tm);
+        bool untouched = true, reload = true;
+        int movers = 0;
+        for (size_t i = 0; i < pl.size(); ++i) {
+            untouched = untouched && pl[i].keepPatch && pl[i].sets.empty();
+            if (pl[i].sweepRole >= 0) {
+                ++movers;
+                int before = -2;
+                for (size_t k = i; k-- > 0 && before == -2;)
+                    if (pl[k].program >= 0)
+                        before = pl[k].program;
+                reload = reload && pl[i].program >= 0 && before != pl[i].program;
+            }
+        }
+        check(pl.size() > 60 && pl[0].manual && pl[0].firstOfPreset, "SOUND MATCH: the INIT first, by hand", (double)pl.size());
+        check(untouched, "SOUND MATCH: no setting sent to the synth");
+        check(movers >= 20 && reload, "SOUND MATCH: every moving knob on a freshly loaded sound", movers);
+        std::printf("      about %.1f min\n", estimateSeconds(pl, tm) / 60.0);
+        for (auto &d : builtInDevices())
+            check(d.isDrum() == makeMatchPlan(d, false, 0, 10, -1, tm).empty(), ("SOUND MATCH plan: " + d.name).c_str());
+        check(dumpRequest(dumpForDevice("SEQUENTIAL TAKE 5"), 0, 0) == std::vector<uint8_t>{0xF0, 0x01, 0x35, 0x06, 0xF7}, "the Take 5's edit buffer request");
+        Model mm;
+        auto p2 = makeMatchPlan(rev2, true, 0, 2, -1, tm);
+        for (auto &x : p2)
+            x.manual = false;   /* (nobody here to press GO) */
+        auto rs = run(mm, rev2, p2, tm);
+        bool heard = true;
+        for (auto &r : rs)
+            heard = heard && (r.step.note < 0 || !r.a.silent);
+        check(heard, "SOUND MATCH: every note heard");
+    }
+
     std::printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
     return fails ? 1 : 0;
 }

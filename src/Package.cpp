@@ -59,7 +59,7 @@ void Session::add(const cc::Take &meta, std::vector<float> l, std::vector<float>
     t.r = std::move(r);
     auto mono = cc::monoOf(t);
     cc::Analysis a = cc::analyse(mono, sr, t, s, floorDb.load());
-    if (s.test == cc::T_NOISE)
+    if (s.test == cc::T_NOISE && meta.step == 0)
         floorDb = a.rmsDb;
     {
         const juce::ScopedLock sl(lock);
@@ -88,7 +88,7 @@ void Session::add(const cc::Take &meta, std::vector<float> l, std::vector<float>
     const bool mono1 = same || er < el * 0.001 || el < er * 0.001;
     const auto groupWord = s.test == cc::T_PRESET ? juce::String("preset") : juce::String(cc::groupName(s.group < 0 ? 0 : s.group, dev.isDrum()));
     const auto fname = juce::String(meta.step).paddedLeft('0', 3) + " " + safeName(groupWord).toLowerCase() + " - " + safeName(juce::String(s.name)).toLowerCase() + ".wav";
-    auto file = folder.getChildFile("wav").getChildFile(s.test == cc::T_NOISE ? juce::String("000 noise floor.wav") : fname);
+    auto file = folder.getChildFile("wav").getChildFile(s.test == cc::T_NOISE && meta.step == 0 ? juce::String("000 noise floor.wav") : fname);
     file.deleteFile();
     {
         std::unique_ptr<juce::OutputStream> os(file.createOutputStream());
@@ -109,9 +109,17 @@ void Session::add(const cc::Take &meta, std::vector<float> l, std::vector<float>
         const juce::ScopedLock sl(lock);
         auto &rr = res[(size_t)meta.step];
         rr.a = a;
-        rr.a.truncated = meta.truncated;
+        rr.a.truncated = meta.truncated || a.truncated;
         rr.file = "wav/" + file.getFileName();
         rr.done = true;
+        /* the same settings as an earlier step: does it sound the same? */
+        if (const auto key = presets ? std::string() : cc::sameSoundKey(dev, s); !key.empty()) {
+            const auto it = sameFirst.find(key);
+            if (it == sameFirst.end())
+                sameFirst[key] = meta.step;
+            else if (cc::soundDistance(res[(size_t)it->second].a, a) > cc::kSameSoundDb)
+                notSame++;
+        }
     }
     last = meta.step;
     ++finished;
@@ -365,6 +373,14 @@ juce::var Session::toJson() const
     o->setProperty("stopped", stopped.load());
     o->setProperty("noiseFloorDb", (double)floorDb.load());
     o->setProperty("clipped", clipped.load());
+    if (match)
+        o->setProperty("mode", "sound_match");
+    {
+        juce::Array<juce::var> ch;
+        for (auto &c : checks)
+            ch.add(juce::String(c));
+        o->setProperty("runCheck", ch);
+    }
     auto *tm = new juce::DynamicObject();
     tm->setProperty("settleS", timing.settleS);
     tm->setProperty("preRollS", timing.preS);
@@ -544,6 +560,8 @@ juce::String Session::reportHtml() const
       << detailName(detail) << " &middot; noise floor " << num(floorDb.load(), 1) << " dB &middot; C0PYC4T " << version << "</div>";
     if (clipped.load())
         h << "<p class=warn>Some recordings clipped: the input was too loud for them.</p>";
+    for (auto &c : checks)
+        h << "<p class=warn>RUN CHECK - " << juce::String(c).replace("<", "&lt;") << "</p>";
     if (stopped.load())
         h << "<p class=warn>Stopped before the end: only the finished steps are here.</p>";
     h << "<div class=grid>";
@@ -652,8 +670,16 @@ juce::File Session::pack()
             for (auto &d : dumps)
                 per[d.first].append(d.second.data(), d.second.size());
             for (auto &p : per)
-                dir.getChildFile((p.first < 0 ? juce::String("unknown") : "program " + juce::String(p.first).paddedLeft('0', 3)) + ".syx").replaceWithData(p.second.getData(), p.second.getSize());
+                dir.getChildFile((p.first < 0 ? juce::String(match ? "init" : "unknown") : "program " + juce::String(p.first).paddedLeft('0', 3)) + ".syx").replaceWithData(p.second.getData(), p.second.getSize());
         }
+    }
+    if (!presets || match) {
+        const juce::ScopedLock sl(lock);
+        std::vector<std::pair<cc::Step, cc::Analysis>> got;
+        for (size_t i = 0; i < plan.size(); ++i)
+            if (res[i].done)
+                got.push_back({plan[i], res[i].a});
+        checks = cc::runCheck(dev, got);
     }
     if (jobText.isNotEmpty())
         folder.getChildFile("job.c0job").replaceWithText(jobText);
