@@ -642,6 +642,11 @@ void Flow::paint(juce::Graphics &g)
                     g.setFont(font(26.0f, true));
                     g.drawFittedText("NO SOUND FROM THE SYNTH. Paused. Check it (volume, cables), press a key on it, then GO ON.",
                                      result.withTrimmedTop(110.0f).withHeight(120.0f).toNearestInt(), juce::Justification::topLeft, 3, 0.9f);
+                } else if (proc.soundChanged.load()) {
+                    g.setColour(YEL.withAlpha(blink ? 1.0f : 0.7f));
+                    g.setFont(font(24.0f, true));
+                    g.drawFittedText("THE SAME NOTE CAME BACK DIFFERENT. Paused. A knob moved, or a wrong knob LEARNED? STOP and MAP CHECK, or GO ON.",
+                                     result.withTrimmedTop(110.0f).withHeight(120.0f).toNearestInt(), juce::Justification::topLeft, 3, 0.9f);
                 } else if (proc.waiting()) {
                     g.setColour(PU.withAlpha(blink ? 1.0f : 0.7f));
                     g.setFont(font(30.0f, true));

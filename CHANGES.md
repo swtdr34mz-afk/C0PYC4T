@@ -1,4 +1,9 @@
 ## Unreleased
+- Two knobs on the same CC / NRPN (a LEARN gone wrong) are found: START and MAP CHECK name them instead of running. One overwrote the other every 25 steps, and part of the run was recorded with the wrong filter setting without a word.
+- THE SAME NOTE TWICE: a normal run plays the same plain reference note every 24 steps. If the same settings come back with a different sound twice, C0PYC4T pauses and says so, instead of recording an hour of it.
+- RUN CHECK: at the end every run is checked (repeats that differ, clipped or silent recordings, knobs that do nothing over half their way because they have steps). What it finds is in the message, report.html and profile.json.
+- Fixed: FILTER ATTACK recordings ended before a slow attack was over, and its time was read from the level instead of the filter opening. Long attacks came out far too short.
+- Moving two NRPN knobs at once no longer sends more than a 5-pin MIDI cable can carry.
 
 ## 2.3
 - JOB: PRESETS > LOAD JOB loads a recording job (.c0job) - the sounds it names, each by program change or loaded by hand with a prompt and GO, each played as the job asks (single notes, chords, drum hits, short plucks, own notes). Everything ends up in one ZIP with the job in it, so every recording keeps its sound's name. An example is in docs/example.c0job.

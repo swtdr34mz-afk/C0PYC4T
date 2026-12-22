@@ -902,7 +902,7 @@ struct Panel::Screen : juce::Component
         const int st = proc.runner.stepIndex.load();
         if (d != lastDone && s != nullptr && d >= 0 && d < (int)s->plan.size() && !chartPicked) {
             const int t = s->plan[(size_t)d].test;
-            if (t != cc::T_NOISE && t != cc::T_FREF && t != cc::T_FNOISE_REF)
+            if (t != cc::T_NOISE && t != cc::T_FREF && t != cc::T_FNOISE_REF && !(t == cc::T_DANCHOR && s->plan[(size_t)d].group != cc::G_DEEP))
                 chart = ccp::Session::chartFor(t);
         }
         if ((page == LIVE && p != lastPos) || d != lastDone || st != lastStep) {
@@ -1201,7 +1201,7 @@ void Panel::build()
         if (proc.waiting() && i >= 0 && i < (int)plan.size())
             return juce::String(plan[(size_t)i].prompt).toUpperCase() + ", THEN GO";
         if (proc.running() && i >= 0 && i < (int)plan.size())
-            return juce::String(i + 1) + " / " + juce::String(n) + "   " + juce::String(plan[(size_t)i].name) + (proc.runner.clipStop() ? "   (PAUSED: CLIPPING - LESS INPUT GAIN)" : proc.runner.wentQuiet() ? "   (PAUSED: NO SOUND FROM THE SYNTH)" : proc.runner.isPaused() ? "   (PAUSED)" : "");
+            return juce::String(i + 1) + " / " + juce::String(n) + "   " + juce::String(plan[(size_t)i].name) + (proc.runner.clipStop() ? "   (PAUSED: CLIPPING - LESS INPUT GAIN)" : proc.runner.wentQuiet() ? "   (PAUSED: NO SOUND FROM THE SYNTH)" : proc.soundChanged.load() ? "   (PAUSED: THE SAME NOTE SOUNDS DIFFERENT)" : proc.runner.isPaused() ? "   (PAUSED)" : "");
         if (proc.runner.state.load() == cc::Runner::DONE && proc.session != nullptr)
             return juce::String(proc.session->stopped.load() ? "STOPPED" : "DONE") + "   " + juce::String(proc.session->finished.load()) + " RECORDINGS";
         return juce::String("READY   ") + juce::String(proc.planSteps) + " STEPS, ABOUT " + minutes(proc.planSeconds);

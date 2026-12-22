@@ -81,6 +81,7 @@ public:
 
     /* ---- the run */
     cc::Runner runner;
+    std::atomic<bool> soundChanged{false};   /* (paused: the same settings came back with another sound) */
     std::shared_ptr<ccp::Session> session;
     std::vector<cc::Step> previewPlan() const;     /* (what START would play now) */
     cc::Timing timing() const;
@@ -167,6 +168,7 @@ private:
        plain patch and the run stops (START again right after: runs without it) */
     int patchChecked = 0, patchBad = 0;
     bool patchSkipNext = false, patchSkip = false;
+    bool notSameAsked = false;
     juce::String patchStopMsg;
     std::vector<std::pair<cc::Step, cc::Analysis>> mapResults;
     void finishMapCheck();

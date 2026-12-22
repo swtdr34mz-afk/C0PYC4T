@@ -117,6 +117,11 @@ const char *groupKey(int g);
 /* what a group needs mapped; empty if it can run (else the first missing role's name) */
 std::string groupNeeds(const Device &d, int g);
 
+/* two knobs on one CC / NRPN (a LEARN gone wrong): the second overwrites the first at every refresh - a Take 5 with LFO
+ * AMOUNT learned on CUTOFF's NRPN jumped to a half-open filter every 25 steps. Empty when every number is used once,
+ * else what clashes ("CUTOFF and LFO AMOUNT are both on NRPN 29") */
+std::string mappingClash(const Device &d);
+
 enum Test { T_NOISE, T_WAVE, T_FREF, T_FILTER, T_FNOISE_REF, T_FNOISE, T_SWEEP, T_KEYTRACK, T_FENV_D, T_FENV_A, T_AMP_A, T_AMP_D, T_AMP_R, T_LFO, T_VELO, T_DRIFT, T_DRIVE,
            T_DHIT, T_DREP, T_DPITCH, T_DDECAY, T_DTONE, T_MCHECK,
            T_PRESET, T_SELFOSC,
@@ -339,6 +344,16 @@ struct Point {
 };
 float curveValue(const Analysis &a, int test);   /* the number a test is about (cutoff Hz, attack ms ...) */
 const char *curveUnit(int test);
+
+/* THE SAME SOUND TWICE: steps that send the synth the very same settings and note must sound the same. sameSoundKey: equal
+ * for such steps (empty: not comparable); soundDistance: how far two recordings are apart (mean dB over the third-octave
+ * bands that carry the sound; the same synth repeats itself within about 1 dB) */
+std::string sameSoundKey(const Device &d, const Step &s);
+float soundDistance(const Analysis &a, const Analysis &b);
+constexpr float kSameSoundDb = 6.0f;
+/* RUN CHECK: after a run, what in it can't be trusted (the same sound that came back different, a knob that did nothing
+ * over a large part of its way, recordings that clipped or went silent). Empty: all good */
+std::vector<std::string> runCheck(const Device &d, const std::vector<std::pair<Step, Analysis>> &results);
 
 float noteHz(float note);
 std::string percent(float v);     /* "25 %" */

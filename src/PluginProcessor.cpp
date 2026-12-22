@@ -447,6 +447,8 @@ juce::String CopycatProcessor::start()
         return "Already running";
     if (session != nullptr && session->pending.load() > 0)
         return "Still writing the last recordings, a moment";
+    if (const auto clash = cc::mappingClash(device); !clash.empty())
+        return "Not started: " + juce::String(clash) + ". One overwrites the other. LEARN the wrong one again";
     auto plan = previewPlan();
     if (plan.size() <= 1)
         return "No test can run: tell C0PYC4T at least the synth's CUTOFF (click its row, or LEARN; BY HAND is fine too)";
@@ -465,6 +467,7 @@ juce::String CopycatProcessor::start()
     const auto route = outPort.isEmpty() ? juce::String("DAW MIDI out") : "port " + outPort;
     session = std::make_shared<ccp::Session>(device, plan, t, (int)value("detail"), sr, channel.load(), label, route, JucePlugin_VersionString);
     checkMode = false, mapMode = false, presetMode = false;
+    notSameAsked = false;
     patchChecked = patchBad = 0;
     patchSkip = patchSkipNext || device.isDrum() || !device.machines.empty();   /* (an FM machine rarely sits on the note) */
     patchSkipNext = false;
@@ -637,6 +640,8 @@ juce::String CopycatProcessor::mapCheck()
 {
     if (running())
         return "Wait until the run is done";
+    if (const auto clash = cc::mappingClash(device); !clash.empty())
+        return "MAP CHECK: " + juce::String(clash) + ". One overwrites the other. LEARN the wrong one again";
     auto plan = cc::makeMapCheckPlan(device, timing());
     if (plan.empty())
         return "MAP CHECK: nothing to check";
@@ -870,6 +875,15 @@ void CopycatProcessor::messageThreadWork()
             s->pending--;
         });
     }
+    if (!runner.isPaused())
+        soundChanged = false;
+    /* the same settings gave another sound, twice: pause once and say so, instead of recording an hour of it */
+    if (auto s = session; s != nullptr && running() && !checkMode && !presetMode && !notSameAsked && s->notSame.load() >= 2) {
+        notSameAsked = true;
+        soundChanged = true;
+        runner.setPaused(true);
+        message = "PAUSED: the same note with the same settings came back with a different sound. Was a knob moved, or is a wrong knob LEARNED? MAP CHECK helps. GO ON records on";
+    }
     if (wasRunning && !running()) {
         wasRunning = false;
         if (checkMode && mapMode && mapping.load())
@@ -896,6 +910,8 @@ void CopycatProcessor::messageThreadWork()
                 message = patchStopMsg;   /* (the few steps it made are not worth sending) */
             else
                 message = (s->stopped.load() ? "Stopped. Package of the finished steps: " : "Done! Package ready: ") + lastZip.getFileName();
+            if (!s->checks.empty() && patchStopMsg.isEmpty())
+                message << "  -  RUN CHECK: " << juce::String(s->checks.front()) << (s->checks.size() > 1 ? " (more in report.html)" : "");
             if (s->presets) {
                 message << "  (" << juce::String(s->dumpCount()) << " SysEx " << (s->dumpCount() == 1 ? "message" : "messages") << ")";
                 presetMode = false;

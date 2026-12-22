@@ -673,6 +673,51 @@ int main()
         }
     }
 
+    /* RUN CHECK: a clean run is clean; LFO AMOUNT learned on CUTOFF's number (it happened on a Take 5) is found, by the
+       mapping and by the sound */
+    {
+        bool clean = true;
+        for (auto &d : builtInDevices())
+            if (auto c = mappingClash(d); !c.empty())
+                std::printf("      %s: %s\n", d.name.c_str(), c.c_str()), clean = false;
+        check(clean, "no built-in device has two knobs on one number");
+        std::array<bool, kGroups> g{};
+        g[G_WAVES] = g[G_AMP] = g[G_DRIFT] = g[G_FILTER] = true;
+        auto once = [&](const Device &d) {
+            Model mm;
+            const auto pl = makePlan(d, g, D_NORMAL, tm);
+            std::vector<std::pair<Step, Analysis>> rs;
+            for (auto &r : run(mm, d, pl, tm))
+                rs.push_back({r.step, r.a});
+            return runCheck(d, rs);
+        };
+        const auto good = once(rev2);
+        for (auto &l : good)
+            std::printf("      %s\n", l.c_str());
+        check(good.empty(), "RUN CHECK: a clean run has nothing to say", (double)good.size());
+        auto wrong = rev2;
+        wrong.ctl[R_LFO_AMT].number = wrong.ctl[R_CUTOFF].number;
+        wrong.ctl[R_LFO_AMT].lo = 80, wrong.ctl[R_LFO_AMT].hi = 164;
+        check(!mappingClash(wrong).empty(), "RUN CHECK: two knobs on one number found");
+        const auto bad = once(wrong);
+        for (auto &l : bad)
+            std::printf("      %s\n", l.c_str());
+        check(bad.size() >= 2 && bad[1].rfind("NOT THE SAME TWICE", 0) == 0, "RUN CHECK: the same settings, another sound: found");
+    }
+    /* the filter envelope's attack: held to its end, timed by the filter, not by the level */
+    {
+        std::array<bool, kGroups> g{};
+        g[G_FENV] = true;
+        Model mm;
+        for (auto &r : run(mm, rev2, makePlan(rev2, g, D_NORMAL, tm), tm))
+            if (r.step.test == T_FENV_A) {
+                const double want = Model::attackMs(r.step.x);
+                std::printf("      filter attack %3.0f %%: %7.0f ms   (model %7.0f ms)\n", r.step.x * 100.0, r.a.riseMs, want);
+                if (r.step.x > 0.35f)
+                    check(r.a.riseMs > 0.75 * want && r.a.riseMs < 1.15 * want, "filter attack: near the model's", r.a.riseMs / want);
+            }
+    }
+
     std::printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
     return fails ? 1 : 0;
 }
