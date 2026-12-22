@@ -1,4 +1,6 @@
 ## Unreleased
+
+## 2.4
 - SOUND MATCH, the new first choice under RECORD (and by START in the expert view): records the synth as it really sounds instead of one oscillator with everything else off. First its INIT untouched, then real sounds - each as low, middle and high notes, soft, hard, a stab and a chord - then cutoff, resonance and drive moving on them. About 8 minutes. On a Take 5, Prophet 6 and Rev2 the 10 programs switch by themselves and their data is read by SysEx, so every recording comes with its exact settings. Other synths: 6 sounds loaded by hand, with a photo of the settings. Digitone II: the untouched INIT of each machine.
 - START runs MAP CHECK first, once per synth, port and channel; when all is good the recording follows by itself.
 - Two knobs on the same CC / NRPN (a LEARN gone wrong) are found: START and MAP CHECK name them instead of running. One overwrote the other every 25 steps, and part of the run was recorded with the wrong filter setting without a word.
