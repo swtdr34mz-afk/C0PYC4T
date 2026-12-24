@@ -6,6 +6,7 @@
 #include "Glass.h"
 #include "BinaryData.h"
 #include <cmath>
+#include "../../common/SwtdPicture.h"
 
 using dfui::renderKnob;
 using dfui::renderRectButton;
@@ -1709,7 +1710,7 @@ void Panel::drumMenu(int r, juce::Component *target)
 juce::Image Panel::makeBackground(juce::Rectangle<float> area, float sc)
 {
     /* the dark glass of the SWTD tools (Glass.h): the background, the sections' lit frames, the print */
-    juce::Image face(juce::Image::ARGB, juce::jmax(1, (int)std::ceil(area.getWidth() * sc)), juce::jmax(1, (int)std::ceil(area.getHeight() * sc)), true);
+    juce::Image face = swtd::picture(juce::Image::ARGB, juce::jmax(1, (int)std::ceil(area.getWidth() * sc)), juce::jmax(1, (int)std::ceil(area.getHeight() * sc)), true);
     {
         juce::Graphics g(face);
         g.addTransform(juce::AffineTransform::translation(-area.getX(), -area.getY()).scaled(sc));
