@@ -11,6 +11,7 @@
 #include "TipsText.h"
 #include "ui/Flow.h"
 #include <juce_audio_utils/juce_audio_utils.h>
+#include "../common/SwtdPicture.h"
 
 namespace cui
 {
@@ -67,4 +68,5 @@ private:
     std::unique_ptr<szoom::Driver> zoom;
     swtd::Tips tips{this, "c0pyc4t", kTips};
     bool sized = false;
+    swtd::SoftWindow softWindow{*this};          /* Windows: drawn in software (SwtdPicture.h) */
 };
