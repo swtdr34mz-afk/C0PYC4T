@@ -1,5 +1,7 @@
 ## Unreleased
-- TWIN SCAN, the new first choice under RECORD (and a button in the expert view): one run that brings everything a plugin needs to become the synth's twin. The INIT untouched, every voice, every knob that sounds, check patches, real sounds. Help it at the start, then leave it alone. [major]
+
+## 3.0
+- TWIN SCAN, the new first choice under RECORD (and a button in the expert view): one run that brings everything a plugin needs to become the synth's twin. The INIT untouched, every voice, every knob that sounds, check patches, real sounds. Help it at the start, then leave it alone.
 - Every knob, not just the filter and the envelopes: second oscillator, sub, sync, FM, mixer, noise, LFOs, poly mod, unison, reverb and every effect type, each set up so it can be heard. Tables for Take 5, Prophet 6, Prophet 12, Rev2, Prophet-5 / -10 and the Fourm; other synths by MIDI use the knobs they have.
 - One voice: on these synths C0PYC4T tries recording every knob on one and the same voice, and does so when the synth repeats itself better that way. Until now each note came from another voice, and the voices' small differences ended up in the curves.
 - It looks closer by itself: from its recordings it predicts the sound between two knob positions, records it, and goes on only where it was wrong.
