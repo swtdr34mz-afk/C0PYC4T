@@ -90,6 +90,39 @@ struct SynthMachine {
     std::vector<MachineParam> params;
     std::vector<std::pair<int, int>> pairs;   /* knobs that act on each other: measured on a grid */
 };
+/* TWIN SCAN: every knob of a synth that sounds, not only the kRoles above (core/Panels.cpp holds the tables). A knob is one
+ * number of the synth's state, turned over its range while a few others are set so that it can be heard. */
+enum Play { PLAY_NOTE, PLAY_PLUCK, PLAY_LONG, PLAY_TAIL };
+struct PanelState {
+    int kind = K_NRPN, number = 0, rest = 0;   /* (raw, as the synth takes it) */
+    std::string name;                          /* the knob it belongs to (empty: only kept at rest) */
+    bool msbOnly = false;
+};
+struct PanelKnob {
+    std::string section, name;                 /* "FILTER", "RESONANCE, HALF OPEN" */
+    int state = -1;                            /* which number it turns */
+    int lo = 0, hi = 0, steps = 0;             /* steps > 1: a switch, every value recorded */
+    std::vector<int> values;                   /* (a switch whose values are no plain row: its raw values) */
+    std::vector<std::pair<int, int>> with;     /* state, raw: what else is set, so that it is heard */
+    std::vector<int> notes{48};
+    int play = PLAY_NOTE, minDetail = 0;
+    bool soft = false;                         /* (played softly: what velocity does) */
+    bool keep = false;                         /* (never low in a random patch: silence) */
+    bool isSwitch() const { return steps > 1; }
+    int raw(float x) const;                    /* 0..1 over its way */
+    std::string full() const { return section.empty() ? name : section + " " + name; }
+};
+struct Panel {
+    std::vector<PanelState> state;
+    std::vector<PanelKnob> knobs;
+    std::vector<std::pair<int, int>> oneVoice;   /* state, raw: every key on the same voice (or none known) */
+    bool empty() const { return knobs.empty(); }
+};
+struct Device;
+std::vector<std::string> builtInPanel(const std::string &deviceName);            /* (its lines, or none) */
+std::string parsePanel(const std::vector<std::string> &lines, Panel &p);         /* (empty: fine, else what is wrong) */
+Panel panelFor(const Device &d);   /* the device's own table, else one made of the knobs it has by MIDI (none by hand) */
+
 struct Device {
     std::string name = "GENERIC CC";
     std::string notes;            /* what the user should know (global settings on the synth) */
@@ -100,6 +133,9 @@ struct Device {
     std::vector<uint8_t> sysexInit;   /* (sent once at the start, if any: a complete basic program) */
     std::vector<DrumVoice> drums;     /* a drum machine: its voices (then the tests are HITS, KNOBS, REPEAT) */
     std::vector<SynthMachine> machines;   /* (a synth with machines: DEEP SCAN measures them, MACHINE SCAN) */
+    int voices = 8;                       /* how many notes at once (TWIN SCAN plays each voice in turn) */
+    std::vector<std::string> panelText;   /* TWIN SCAN: every knob that sounds, as lines (core/Panels.cpp) ... */
+    Panel panel;                          /* ... and read */
     bool isDrum() const { return !drums.empty(); }
     int sawIndex() const;         /* the wave the filter is measured with: the one named SAW, else the first */
 };
@@ -126,7 +162,9 @@ enum Test { T_NOISE, T_WAVE, T_FREF, T_FILTER, T_FNOISE_REF, T_FNOISE, T_SWEEP, 
            T_DHIT, T_DREP, T_DPITCH, T_DDECAY, T_DTONE, T_MCHECK,
            T_PRESET, T_SELFOSC,
            T_DPAIR, T_DRAND, T_DPOLY, T_DMOVE, T_DANCHOR,
-           T_MSELECT, T_MREF, T_MKNOB, T_MPAIR, T_MRAND };   /* (MACHINE SCAN: a machine picked, its reference notes, one knob, two on a grid, all at random) */   /* (DEEP SCAN: two knobs on a grid, every knob at random, a random patch as a chord, two knobs moving, the reference patch again) */   /* (drums: a hit at a velocity, a repeat, a knob as pitch / length / tone; PRESETS: a stored patch as it is) */
+           T_MSELECT, T_MREF, T_MKNOB, T_MPAIR, T_MRAND,
+           T_PVOICE, T_PMONO, T_PREAD, T_PREF, T_PKNOB, T_PCHECK,   /* (TWIN SCAN: the same key again and again, the same on one voice, a setting read back by SysEx, the rest sound, a knob, a random patch to check with) */
+           kTests };   /* (MACHINE SCAN: a machine picked, its reference notes, one knob, two on a grid, all at random) */   /* (DEEP SCAN: two knobs on a grid, every knob at random, a random patch as a chord, two knobs moving, the reference patch again) */   /* (drums: a hit at a velocity, a repeat, a knob as pitch / length / tone; PRESETS: a stored patch as it is) */
 enum Until { U_FIXED, U_PLATEAU, U_SILENCE };
 enum Detail { D_QUICK, D_NORMAL, D_FINE };
 
@@ -148,6 +186,9 @@ struct Step {
     float x = 0.0f, y = 0.0f;     /* the varied values (for the curves): the knob, a second one (resonance) */
     int voice = -1;               /* (drums) the voice; its knobs at their base, but those in dsets */
     int machine = -1;             /* (MACHINE SCAN) the machine; its knobs at their base, but those in dsets */
+    bool panel = false;           /* (TWIN SCAN) the device's panel: everything at rest but pset */
+    int knob = -1;                /* (... the knob it is about) */
+    std::vector<std::pair<int, int>> pset;   /* (... state, raw) */
     std::vector<Set> dsets;       /* (drums, machines: role = the voice's / machine's knob index) */
     bool manual = false;          /* a knob to be turned by hand first: waits for GO */
     bool mute = false;            /* the device's mute messages first (no oscillator: only what the filter makes itself) */
@@ -219,7 +260,9 @@ public:
 
     /* (message thread, not while running) */
     void prepare(double sampleRate, float maxStepSeconds = 40.0f);
-    bool start(const Device &d, std::vector<Step> plan, int channel, const Timing &t);
+    /* growing: a plan that gets more steps while it runs - at its end the Runner waits (hungry()) until more come or
+     * setOpen(false) lets it finish */
+    bool start(const Device &d, std::vector<Step> plan, int channel, const Timing &t, bool growing = false);
     void stop() { stopReq = true; }
     void go() { goReq = true; }
     void skip() { skipReq = true; }
@@ -230,6 +273,11 @@ public:
             quietAlarm = false, clipAlarm = false;
     }
     bool isPaused() const { return paused.load(); }
+    /* (message thread; append: false when there is no room left) */
+    static constexpr size_t kMaxSteps = 6000;
+    void setOpen(bool o) { open = o; }
+    bool append(const std::vector<Step> &more);
+    bool hungry() const { return waitingMore.load() && stepIndex.load() + 1 >= stepsTotal.load(); }
     /* the reference patch came back silent while the first one sounded: the run paused itself (the synth went quiet) */
     bool wentQuiet() const { return quietAlarm.load(); }
     /* three notes in a row clipped: the run paused itself (input gain too high) */
@@ -269,6 +317,9 @@ private:
     std::array<Take, kSlots> slots;
     std::array<std::atomic<int>, kSlots> slotState{};   /* 0 free, 1 recording, 2 ready, 3 taken */
     std::array<int, kRoles> lastRaw{};
+    std::vector<int> panelNow;    /* (the panel's state as last sent, -1: not known) */
+    int panelSent = 0;
+    std::atomic<bool> open{false}, waitingMore{false};
     std::vector<Msg> msgs;
     int phase = P_END, slot = -1, cur = -1;
     int64_t phasePos = 0, phaseLen = 0;
@@ -292,7 +343,21 @@ private:
 constexpr int kHarm = 32, kBands = 31;   /* harmonics; third-octave bands 20 Hz .. 20 kHz */
 float bandCentre(int b);
 
+/* A FINGERPRINT of how something sounds over time: the level in third octaves (50 Hz .. 16 kHz, left and right power) at
+ * moments after the key goes down and after it comes up, the pitch, a vibrato's rate and depth, the stereo width. Two
+ * recordings are as far apart as they sound: printDistance, in dB (a pitch 8 cents off counts as 1 dB). */
+constexpr int kPrintBands = 26, kPrintOn = 8, kPrintOff = 5, kPrintSlices = kPrintOn + kPrintOff;
+struct Print {
+    bool silent = true;
+    std::vector<float> cell;      /* kPrintSlices * kPrintBands, dB */
+    std::array<float, 3> width{{-30.0f, -30.0f, -30.0f}};
+    float cents = 0.0f, modRate = 0.0f, modCents = 0.0f;   /* (the rate as log2 Hz; 0 depth: none) */
+    bool pitched = false;
+    bool empty() const { return cell.empty(); }
+};
+
 struct Analysis {
+    Print print;                  /* (TWIN SCAN's steps) */
     bool valid = false, silent = true, clipped = false, truncated = false;
     float peakDb = -120.0f, rmsDb = -120.0f;     /* the peak, the level while held */
     float latencyMs = 0.0f;                      /* note on to sound */
@@ -368,6 +433,56 @@ struct MapCheckLine {
 };
 std::vector<MapCheckLine> evaluateMapCheck(const Device &d, const std::vector<std::pair<Step, Analysis>> &results);
 
+/* ----------------------------------------------------------------------------------------------- TWIN SCAN --- */
+/* One run that brings everything a plugin needs to become the synth's twin:
+ *   1  the INIT untouched, as SOUND MATCH plays it
+ *      (and the same key on one voice: if that repeats better, every knob is recorded on it - see oneVoiceHelps)
+ *   2  VOICES: the same key again and again, each voice several times: how much the synth differs from itself (OWN
+ *      SPREAD). That is the finish line: a plugin no further away than that can not be told from the synth.
+ *   3  READ BACK (synths that send their sound by SysEx): every number changed once and the sound asked for: did the
+ *      synth take it, and where does it keep it?
+ *   4  EVERY KNOB of the panel, each where it can be heard. A few positions first; then C0PYC4T predicts the sound
+ *      between two positions from its neighbours, records it, and goes on dividing only where it was wrong
+ *      (refinePanel) - many recordings where a knob does much, few where it does little.
+ *   5  CHECK patches: many knobs at random at once, never used for tuning: the proof.
+ *   6  real sounds (as SOUND MATCH). Synths whose sounds are loaded by hand: these come first, then nobody is needed. */
+Print fingerprint(const Take &t, double sr, const Analysis &a);
+float printDistance(const Print &a, const Print &b);
+Print printBetween(const Print &a, const Print &b, float f);   /* the sound expected a part f of the way from a to b */
+
+struct TwinPlan {
+    std::vector<Step> first;      /* the untouched sounds, the voices, READ BACK */
+    std::vector<Step> knobs;      /* the knobs' first positions */
+    std::vector<Step> last;       /* after the refining: the check patches, the real sounds by program change */
+    double refineSeconds = 0.0;   /* the most the refining may take */
+};
+TwinPlan makeTwinPlan(const Device &d, bool byProgram, bool readBack, int firstProgram, int count, int bank, int detail, const Timing &t);
+
+using Results = std::vector<std::pair<Step, Analysis>>;
+struct OwnSpread {
+    int presses = 0;
+    float db = 0.0f;              /* the same key twice: the median distance ... */
+    float farDb = 0.0f;           /* ... and two that differ much (one pair in twenty) */
+    float cents = 0.0f;           /* between the voices: the pitch from lowest to highest */
+    float levelDb = 0.0f;         /* ... the level */
+    float meanDb = -120.0f;       /* how loud they are (rms) */
+};
+OwnSpread ownSpread(const Results &r, int test = T_PVOICE);   /* (T_PMONO: on one voice) */
+/* did playing on one voice make the synth repeat itself better? Then every knob is recorded on it (putOnOneVoice) */
+bool oneVoiceHelps(const Results &r);
+void putOnOneVoice(const Panel &p, std::vector<Step> &v);
+float refineTarget(const Results &r);   /* (how well the in-between has to be predicted, dB) */
+/* the next positions to record (best first, as many as fit into the seconds left); empty: everything between the
+ * recordings can be predicted, or the knob's own steps are reached */
+std::vector<Step> refinePanel(const Device &d, const Results &r, int detail, const Timing &t, double secondsLeft);
+struct KnobReport {
+    int knob = -1, points = 0;
+    float reach = 0.0f;           /* how much the sound changes over its way (the most, dB) */
+    float worst = 0.0f;           /* how far off the prediction still is at the worst place (dB) */
+    bool dead = false;            /* nothing changes: a wrong number, or it does not sound here */
+};
+std::vector<KnobReport> panelReport(const Device &d, const Results &r);
+
 /* PRESETS: the synth's stored patches as they are (to rebuild them): program after program, each played as low and
  * middle single notes, two velocities and three chords, held and let ring. first: the first program (0-based, as
  * sent), count: how many, bank: -1 none, else sent as CC 0 = 0, CC 32 = bank. */
@@ -404,9 +519,12 @@ struct JobItem {
 std::vector<JobTake> jobTakesNamed(const std::string &name);   /* "C2 LOW", "ALL", "DRUM", "SHORT": the takes; unknown: none */
 std::vector<Step> makeJobPlan(const std::vector<JobItem> &items, const Timing &t);
 
+/* a Sequential sound dump (F0 01 <model> <command> ... F7): its bytes, seven to every eight sent; empty when it is none */
+std::vector<uint8_t> unpackDump(const std::vector<uint8_t> &sysex);
+
 /* SysEx dump requests the synths answer with the loaded program's data (Sequential: its edit buffer; own hex: BB, PP
  * filled in with the bank and program); none or a bad template: empty */
-enum DumpKind { DUMP_NONE, DUMP_REV2, DUMP_PROPHET6, DUMP_TRIGON6, DUMP_CUSTOM, DUMP_TAKE5, kDumpKinds };
+enum DumpKind { DUMP_NONE, DUMP_REV2, DUMP_PROPHET6, DUMP_TRIGON6, DUMP_CUSTOM, DUMP_TAKE5, DUMP_FOURM, DUMP_PROPHET12, DUMP_PROPHET5, kDumpKinds };
 const char *dumpName(int k);
 int dumpForDevice(const std::string &deviceName);   /* (a built-in device's own request, or DUMP_NONE) */
 /* custom: a hex template with BB for the bank and PP for the program ("F0 01 2F 05 BB PP F7") */

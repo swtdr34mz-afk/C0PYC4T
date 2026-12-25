@@ -150,7 +150,9 @@ std::vector<Device> builtInDevices()
         Device d;
         d.name = "SEQUENTIAL TAKE 5";
         d.notes = "On the Take 5: Settings > MIDI Param Rcv: NRPN, and its MIDI channel. Start from the INIT program (noise at 0). "
-                  "LFO 1's destination: osc fine (hold LFO 1 dest, move an osc's fine knob). The waves by hand (osc 1 shape).";
+                  "LFO 1's destination: osc fine (hold LFO 1 dest, move an osc's fine knob).";
+        d.waves = {{"SINE", 0}, {"SAW", 42}, {"SQUARE", 85}, {"PULSE", 110}};
+        d.ctl[R_WAVE] = nrpn(10, 127, 1.0f);
         d.ctl[R_CUTOFF] = nrpn(29, 1023, 1.0f);
         d.ctl[R_RESO] = nrpn(31, 127, 0.0f);
         d.ctl[R_KEYTRACK] = nrpn(33, 127, 0.0f);
@@ -181,7 +183,9 @@ std::vector<Device> builtInDevices()
         Device d;
         d.name = "SEQUENTIAL PROPHET 6";
         d.notes = "On the Prophet-6: GLOBALS > MIDI Param Rcv: NRPN, and its MIDI channel. Start from a basic program. "
-                  "The waves by hand (osc 1 shape). MAP CHECK first.";
+                  "MAP CHECK first.";
+        d.waves = {{"TRIANGLE", 0}, {"SAW", 127}, {"SQUARE", 254}};
+        d.ctl[R_WAVE] = nrpn(3, 254, 1.0f);
         d.ctl[R_NOISE] = nrpn(32, 127, 0.0f);
         d.ctl[R_CUTOFF] = nrpn(45, 164, 1.0f);
         d.ctl[R_RESO] = nrpn(46, 255, 0.0f);
@@ -466,7 +470,10 @@ std::vector<Device> builtInDevices()
         Device d;
         d.name = "SEQUENTIAL PROPHET 12";
         d.notes = "On the Prophet 12: GLOBALS > MIDI Param Rcv: NRPN, and its MIDI channel. Start from a basic program (layer A): "
-                  "osc 1 sawtooth, osc 2-4 off. LFO 1 destination: osc 1 pitch (by hand). The waves by hand. MAP CHECK first.";
+                  "the arpeggiator off, no modulation. C0PYC4T sets osc 1, white noise on osc 2 and LFO 1 to osc 1's pitch. MAP CHECK first.";
+        d.waves = {{"OFF", 0}, {"SAW", 1}, {"PULSE", 2}, {"TRIANGLE", 3}, {"SINE", 4}};
+        d.ctl[R_WAVE] = nrpn(3, 19, 1.0f);
+        d.ctl[R_NOISE] = nrpn(20, 127, 0.0f);
         d.ctl[R_CUTOFF] = nrpn(90, 164, 1.0f);
         d.ctl[R_RESO] = nrpn(91, 127, 0.0f);
         d.ctl[R_KEYTRACK] = nrpn(92, 127, 0.0f);
@@ -482,12 +489,12 @@ std::vector<Device> builtInDevices()
         d.ctl[R_AMP_R] = nrpn(109, 127, 0.1f);
         d.ctl[R_LFO_RATE] = nrpn(147, 255, 0.5f);
         d.ctl[R_LFO_AMT] = nrpn(151, 127, 0.0f);
-        d.fixed = {{K_NRPN, 2, 127, "OSC 1 LEVEL: FULL"},  {K_NRPN, 20, 0, "OSC 2 LEVEL: 0"},     {K_NRPN, 38, 0, "OSC 3 LEVEL: 0"},
+        d.fixed = {{K_NRPN, 2, 127, "OSC 1 LEVEL: FULL"},  {K_NRPN, 21, 18, "OSC 2 SHAPE: WHITE NOISE"}, {K_NRPN, 38, 0, "OSC 3 LEVEL: 0"},
                    {K_NRPN, 56, 0, "OSC 4 LEVEL: 0"},      {K_NRPN, 80, 0, "AIR: 0"},             {K_NRPN, 81, 0, "GIRTH: 0"},
                    {K_NRPN, 82, 0, "HACK: 0"},             {K_NRPN, 83, 0, "DECIMATE: 0"},        {K_NRPN, 93, 1, "LPF: 4-POLE"},
                    {K_NRPN, 94, 0, "HIGH-PASS: OPEN"},     {K_NRPN, 97, 127, "FEEDBACK: NONE"},   {K_NRPN, 103, 127, "VCA ENV AMOUNT: FULL"},
                    {K_NRPN, 104, 0, "VCA VELOCITY: OFF"},  {K_NRPN, 115, 0, "LPF VELOCITY: OFF"}, {K_NRPN, 116, 0, "LPF ENV DELAY: 0"},
-                   {K_NRPN, 150, 0, "LFO 1 SHAPE: TRIANGLE"}, {K_NRPN, 190, 0, "DELAY 1: 0"},     {K_NRPN, 198, 0, "DELAY 2: 0"},
+                   {K_NRPN, 150, 0, "LFO 1 SHAPE: TRIANGLE"}, {K_NRPN, 155, 1, "LFO 1 DEST: OSC 1 PITCH"}, {K_NRPN, 149, 0, "LFO 1 SYNC: OFF"}, {K_NRPN, 190, 0, "DELAY 1: 0"},     {K_NRPN, 198, 0, "DELAY 2: 0"},
                    {K_NRPN, 206, 0, "DELAY 3: 0"},         {K_NRPN, 214, 0, "DELAY 4: 0"},        {K_NRPN, 283, 0, "UNISON: OFF"},
                    {K_NRPN, 74, 0, "GLIDE: OFF"},          {K_NRPN, 9, 0, "SLOP: 0"}};
         v.push_back(d);
@@ -531,8 +538,7 @@ std::vector<Device> builtInDevices()
         Device d;
         d.name = "SEQUENTIAL PROPHET-5 / PROPHET-10";
         d.notes = "On the Prophet-5 / -10 (rev 4): GLOBALS > Param Rcv: CC, and its MIDI channel. Start from a basic program: "
-                  "osc A saw only, filter rev of your choice (it stays as you set it), poly mod off. Wheel mod: LFO triangle to "
-                  "osc A frequency, source mix to LFO (by hand); C0PYC4T sets the LFO initial amount. MAP CHECK first.";
+                  "osc A saw only, filter rev of your choice (it stays as you set it; TWIN SCAN records both), poly mod off. MAP CHECK first.";
         d.ctl[R_NOISE] = p5(29, 0.0f);
         d.ctl[R_CUTOFF] = p5(73, 1.0f);
         d.ctl[R_RESO] = p5(31, 0.0f);
@@ -551,7 +557,45 @@ std::vector<Device> builtInDevices()
         d.fixed = {{K_CC, 27, 120, "OSC A LEVEL: FULL"},  {K_CC, 28, 0, "OSC B LEVEL: 0"},          {K_CC, 15, 1, "OSC A SAW: ON"},
                    {K_CC, 20, 0, "OSC A SQUARE: OFF"},    {K_CC, 63, 0, "POLY MOD > FILTER: OFF"},  {K_CC, 61, 0, "POLY MOD > FREQ A: OFF"},
                    {K_CC, 62, 0, "POLY MOD > PW: OFF"},   {K_CC, 90, 0, "FILTER ENV VELOCITY: OFF"}, {K_CC, 102, 0, "AMP ENV VELOCITY: OFF"},
-                   {K_CC, 26, 0, "GLIDE: 0"},             {K_CC, 112, 0, "UNISON: OFF"}};
+                   {K_CC, 26, 0, "GLIDE: 0"},             {K_CC, 112, 0, "UNISON: OFF"},          {K_CC, 118, 1, "LFO TRIANGLE: ON"},
+                   {K_CC, 117, 0, "LFO SAW: OFF"},        {K_CC, 119, 0, "LFO SQUARE: OFF"},       {K_CC, 53, 0, "LFO SOURCE MIX: LFO"},
+                   {K_CC, 54, 1, "LFO > FREQ A: ON"},     {K_CC, 55, 0, "LFO > FREQ B: OFF"},      {K_CC, 56, 0, "LFO > PW A: OFF"},
+                   {K_CC, 57, 0, "LFO > PW B: OFF"},      {K_CC, 58, 0, "LFO > FILTER: OFF"}};
+        v.push_back(d);
+    }
+    {
+        /* the Sequential Fourm: its NRPNs (Fourm MIDI Implementation 1.1). Amounts 0..254, 127 = none; the LFO goes to
+         * osc A's pitch straight (route 1). Not tried on a Fourm yet: MAP CHECK first */
+        Device d;
+        d.name = "SEQUENTIAL FOURM";
+        d.notes = "On the Fourm: GLOBAL > MIDI Param In: NRPN, MIDI SysX on and its port as your cable (USB or MIDI), and its MIDI channel. "
+                  "Start from the Basic Program (hold TRANSPOSE, press PROGRAM). Nothing by hand: C0PYC4T sets the rest. MAP CHECK first.";
+        d.ctl[R_NOISE] = nrpn(20, 127, 0.0f);
+        d.ctl[R_CUTOFF] = nrpn(27, 1023, 1.0f);
+        d.ctl[R_RESO] = nrpn(29, 255, 0.0f);
+        d.ctl[R_KEYTRACK] = nrpn(31, 127, 0.0f);
+        d.ctl[R_FENV_AMT] = nrpn(53, 254, 0.5f, true);
+        d.ctl[R_FENV_A] = nrpn(40, 255, 0.0f);
+        d.ctl[R_FENV_D] = nrpn(42, 255, 0.4f);
+        d.ctl[R_FENV_S] = nrpn(44, 127, 0.0f);
+        d.ctl[R_FENV_R] = nrpn(46, 255, 0.15f);
+        d.ctl[R_AMP_A] = nrpn(41, 255, 0.0f);
+        d.ctl[R_AMP_D] = nrpn(43, 255, 0.4f);
+        d.ctl[R_AMP_S] = nrpn(45, 127, 1.0f);
+        d.ctl[R_AMP_R] = nrpn(47, 255, 0.15f);
+        d.ctl[R_LFO_RATE] = nrpn(34, 255, 0.5f);
+        d.ctl[R_LFO_AMT] = nrpn(70, 254, 0.0f);
+        d.ctl[R_LFO_AMT].lo = 127;   /* (127 = none) */
+        d.fixed = {{K_NRPN, 9, 1, "OSC A SAW: ON"},          {K_NRPN, 11, 0, "OSC A PULSE: OFF"},      {K_NRPN, 15, 127, "OSC A LEVEL: FULL"},
+                   {K_NRPN, 16, 0, "OSC B LEVEL: 0"},        {K_NRPN, 7, 0, "SYNC: OFF"},              {K_NRPN, 19, 1, "NOISE: ON (LEVEL 0)"},
+                   {K_NRPN, 21, 0, "NOISE: WHITE"},          {K_NRPN, 30, 1, "FILTER KEYBOARD: ON"},   {K_NRPN, 48, 0, "FILTER ENV VELOCITY: OFF"},
+                   {K_NRPN, 49, 0, "AMP ENV VELOCITY: OFF"}, {K_NRPN, 33, 0, "LFO SYNC: OFF"},         {K_NRPN, 36, 2, "LFO SHAPE: ONE"},
+                   {K_NRPN, 65, 0, "FILTER ENV ROUTE: OFF"}, {K_NRPN, 66, 0, "OSC B ROUTE: OFF"},      {K_NRPN, 67, 1, "LFO ROUTE: STRAIGHT"},
+                   {K_NRPN, 72, 1, "FREQ A: MODULATED"},     {K_NRPN, 73, 0, "FREQ B: NOT"},           {K_NRPN, 74, 0, "PW A: NOT"},
+                   {K_NRPN, 75, 0, "PW B: NOT"},             {K_NRPN, 76, 0, "CUTOFF: NOT"},           {K_NRPN, 77, 0, "AMP: NOT"},
+                   {K_NRPN, 78, 0, "LFO FREQ: NOT"},         {K_NRPN, 79, 0, "LFO AMOUNT: NOT"},       {K_NRPN, 23, 0, "GLIDE: OFF"},
+                   {K_NRPN, 57, 0, "VINTAGE: 0"},            {K_NRPN, 58, 0, "UNISON: OFF"},           {K_NRPN, 110, 0, "ARP: OFF"}};
+        d.mute = {{K_NRPN, 15, 0, "OSC A LEVEL: 0"}};
         v.push_back(d);
     }
     {
@@ -689,6 +733,18 @@ std::vector<Device> builtInDevices()
              {1, 4, "MAIN OCT", S1, 128}, {1, 5, "MAIN", 0.5f, 0}, {1, 6, "ANIM", 0.0f, 0}, {1, 7, "NOISE MOD", 0.0f, 0}},
             {{"SWARM", "DETUNE"}, {"DETUNE", "ANIM"}, {"MIX", "MAIN"}}));
         v.push_back(d);
+    }
+    /* how many voices, and every knob that sounds (TWIN SCAN) */
+    static const std::pair<const char *, int> voices[] = {
+        {"SEQUENTIAL TAKE 5", 5}, {"SEQUENTIAL FOURM", 4}, {"SEQUENTIAL PROPHET 6", 6}, {"SEQUENTIAL PROPHET 12", 12}, {"PROPHET REV2", 16},
+        {"SEQUENTIAL PROPHET-5 / PROPHET-10", 10}, {"ALESIS ANDROMEDA A6", 16}, {"MOOG MATRIARCH", 1}, {"MOOG SUB 37", 1}, {"VERMONA PERFOURMER MKII", 4},
+        {"DSI POLY EVOLVER", 4}, {"ARTURIA POLYBRUTE 12", 12}, {"ELEKTRON DIGITONE II", 16}};
+    for (auto &d : v) {
+        for (auto &n : voices)
+            if (d.name == n.first)
+                d.voices = n.second;
+        d.panelText = builtInPanel(d.name);
+        parsePanel(d.panelText, d.panel);
     }
     return v;
 }
@@ -1735,11 +1791,12 @@ void Runner::prepare(double sampleRate, float maxStepSeconds)
     msgs.reserve(1024);
 }
 
-bool Runner::start(const Device &d, std::vector<Step> plan, int ch, const Timing &t)
+bool Runner::start(const Device &d, std::vector<Step> plan, int ch, const Timing &t, bool growing)
 {
     if (state.load() == RUNNING || state.load() == WAIT_GO || maxLen <= 0)
         return false;
     dev = d;
+    open = growing;
     steps = std::move(plan);
     tim = t;
     channel = std::clamp(ch, 1, 16);
@@ -1757,12 +1814,29 @@ bool Runner::start(const Device &d, std::vector<Step> plan, int ch, const Timing
     cur = -1;
     slot = -1;
     phase = P_START;
+    if (open.load())
+        steps.reserve(std::max(kMaxSteps, steps.size()));   /* (append: the audio thread reads while it grows, it must not move) */
+    waitingMore = false;
+    panelNow.assign(dev.panel.state.size(), -1);
+    panelSent = 0;
+    msgs.reserve(std::max<size_t>(1024, 8 * dev.panel.state.size()));
     stepsTotal = (int)steps.size();
     stepIndex = -1;
     stepProgress = 0.0f;
     clipped = false;
     midiSent = 0;
     state = RUNNING;
+    return true;
+}
+
+bool Runner::append(const std::vector<Step> &more)
+{
+    if (steps.size() + more.size() > steps.capacity())
+        return false;
+    for (auto &s : more)
+        steps.push_back(s);
+    waitingMore = false;
+    stepsTotal.store((int)steps.size(), std::memory_order_release);
     return true;
 }
 
@@ -1787,6 +1861,28 @@ void Runner::beginStep(MidiSink &out, int offset)
         midiSent += (int)msgs.size();
         return;
     }
+    if (s.panel) {
+        /* (TWIN SCAN) the whole panel at rest but what this step sets; only what changes is sent, all of it now and then */
+        if (panelSent++ % 40 == 0)
+            std::fill(panelNow.begin(), panelNow.end(), -1);
+        for (size_t i = 0; i < dev.panel.state.size(); ++i) {
+            const auto &st = dev.panel.state[i];
+            int raw = st.rest;
+            for (auto &p : s.pset)
+                if (p.first == (int)i)
+                    raw = p.second;
+            if (raw == panelNow[i])
+                continue;
+            panelNow[i] = raw;
+            Control c;
+            c.kind = st.kind, c.number = st.number, c.msbOnly = st.msbOnly;
+            controlMessages(c, channel, raw, msgs);
+        }
+        for (auto &m : msgs)
+            out.send(offset, m);
+        midiSent += (int)msgs.size();
+        return;
+    }
     /* the fixed settings: at the start, and now and then again (a synth that was touched in between) */
     const bool wasMuted = cur > 0 && steps[(size_t)cur - 1].mute;
     if (cur == 0 || cur % 25 == 0 || (wasMuted && !s.mute))   /* (after a muted step: the oscillators back) */
@@ -1799,7 +1895,7 @@ void Runner::beginStep(MidiSink &out, int offset)
        plays at a known volume - a synth's own volume knob is overridden by it (Take 5: 127 is ~15 dB above a knob at noon) */
     const int vol = s.volume >= 0 ? s.volume : 127;
     if (cur == 0 || cur % 25 == 0 || vol != (steps[(size_t)cur - 1].volume >= 0 ? steps[(size_t)cur - 1].volume : 127))
-        msgs.push_back(Msg{{(uint8_t)(0xB0 | (channel - 1 & 15)), 7, (uint8_t)std::clamp(vol, 0, 127)}});
+        msgs.push_back(Msg{{(uint8_t)(0xB0 | ((channel - 1) & 15)), 7, (uint8_t)std::clamp(vol, 0, 127)}});
     std::array<float, kRoles> want;
     for (int r = 0; r < kRoles; ++r)
         want[(size_t)r] = dev.ctl[(size_t)r].base;
@@ -1897,7 +1993,7 @@ void Runner::process(const float *const *in, int nch, int n, MidiSink &out)
         }
     };
     if (stopReq.exchange(false)) {
-        if (cur >= 0 && cur < (int)steps.size() && (phase == P_HOLD))
+        if (cur >= 0 && cur < stepsTotal.load() && (phase == P_HOLD))
             noteOff(0);
         out.send(0, Msg{{(uint8_t)(0xB0 | ((channel - 1) & 15)), 123, 0}});
         if (slot >= 0)
@@ -1924,12 +2020,18 @@ void Runner::process(const float *const *in, int nch, int n, MidiSink &out)
 
     for (int i = 0; i < n; ++i) {
         if (phase == P_START) {
+            const int total = stepsTotal.load(std::memory_order_acquire);
+            if (cur + 1 >= total && open.load()) {   /* (more steps may come) */
+                waitingMore = true;
+                return;
+            }
+            waitingMore = false;
             ++cur;
-            if (cur >= (int)steps.size()) {
+            if (cur >= total) {
                 out.send(i, Msg{{(uint8_t)(0xB0 | ((channel - 1) & 15)), 123, 0}});
                 phase = P_END;
                 state = DONE;
-                stepIndex = (int)steps.size();
+                stepIndex = total;
                 return;
             }
             stepIndex = cur;
@@ -1937,7 +2039,8 @@ void Runner::process(const float *const *in, int nch, int n, MidiSink &out)
             beginStep(out, i);
             phase = P_SETTLE;
             phasePos = 0;
-            phaseLen = (int64_t)((steps[(size_t)cur].settleS >= 0.0f ? steps[(size_t)cur].settleS : tim.settleS) * sr);
+            /* (the wait counts from when the messages are out: a 5-pin MIDI cable takes 3125 bytes a second) */
+            phaseLen = (int64_t)(((steps[(size_t)cur].settleS >= 0.0f ? steps[(size_t)cur].settleS : tim.settleS) + (double)msgs.size() * 3.0 / 3125.0) * sr);
         }
         if (phase == P_END)
             return;
@@ -2127,7 +2230,7 @@ void Runner::process(const float *const *in, int nch, int n, MidiSink &out)
             if (++phasePos >= phaseLen) {
                 /* every note released before the next step: a note-off lost on the way (a busy USB port) left a
                  * mono synth holding one note, and with low-note priority it played nothing more (a Sub 37, 1.7.0) */
-                if (s.group == G_DEEP && s.note >= 0)   /* (DEEP SCAN: hundreds of notes in a row; the other tests are short) */
+                if ((s.group == G_DEEP || s.panel) && s.note >= 0)   /* (DEEP SCAN: hundreds of notes in a row; the other tests are short) */
                     out.send(i, Msg{{(uint8_t)(0xB0 | ((channel - 1) & 15)), 123, 0}});
                 /* three notes in a row at full scale: the input is too hot (chords, drive): pause instead of recording it */
                 if (s.note >= 0 && s.test != T_NOISE) {
@@ -2871,6 +2974,11 @@ float curveValue(const Analysis &a, int test)
     case T_MKNOB:
     case T_MPAIR:
     case T_MRAND: return a.centroidHz;
+    case T_PVOICE:
+    case T_PMONO: return a.cents;
+    case T_PREF:
+    case T_PKNOB:
+    case T_PCHECK: return a.centroidHz;
     case T_NOISE: return a.rmsDb;
     case T_DHIT:
     case T_DREP: return a.peakDb;
@@ -2898,7 +3006,12 @@ const char *curveUnit(int test)
     case T_MKNOB:
     case T_MPAIR:
     case T_MRAND:
+    case T_PREF:
+    case T_PKNOB:
+    case T_PCHECK:
     case T_SWEEP: return "Hz";
+    case T_PVOICE:
+    case T_PMONO: return "cents";
     case T_DANCHOR: return "cents";
     case T_FENV_D:
     case T_FENV_A:
@@ -3149,6 +3262,15 @@ std::string sameSoundKey(const Device &d, const Step &s)
                 v = st.v;
         k += ";" + std::to_string(c.raw(v));
     };
+    if (s.panel) {   /* (TWIN SCAN: everything at rest but these) */
+        k = "P" + std::to_string(s.note) + "v" + std::to_string(s.velocity) + "h" + std::to_string((int)std::lround(s.holdS * 100.0f));
+        auto ps = s.pset;
+        ps.erase(std::remove_if(ps.begin(), ps.end(), [&](auto &p) { return p.second == d.panel.state[(size_t)p.first].rest; }), ps.end());
+        std::sort(ps.begin(), ps.end());
+        for (auto &p : ps)
+            k += ";" + std::to_string(p.first) + "=" + std::to_string(p.second);
+        return k;
+    }
     if (s.voice >= 0 && s.voice < (int)d.drums.size()) {
         k += "V" + std::to_string(s.voice);
         const auto &v = d.drums[(size_t)s.voice];
@@ -3235,6 +3357,16 @@ std::vector<std::string> runCheck(const Device &d, const std::vector<std::pair<S
                 out.push_back(d.machines[(size_t)mi].name + " " + p.name + ": nothing changes above " + percent(pts[from].first) +
                               ". It looks like a knob with steps: its positions need recording one by one");
         }
+    /* (TWIN SCAN) a knob that did nothing: its number is wrong, or it can not be heard like this */
+    if (!d.panel.empty()) {
+        std::string dead;
+        int n = 0;
+        for (auto &k : panelReport(d, results))
+            if (k.dead)
+                dead += (n++ ? ", " : "") + d.panel.knobs[(size_t)k.knob].full();
+        if (n > 0)
+            out.push_back("NO EFFECT: " + dead + ". The synth does not take " + (n > 1 ? "these numbers" : "this number") + ", or it can not be heard here");
+    }
     int clip = 0, silent = 0, notes = 0;
     for (auto &r : results)
         if (r.first.note >= 0 && r.second.valid)
@@ -3344,8 +3476,20 @@ std::vector<Step> makeMatchPlan(const Device &d, bool byProgram, int first, int 
     if (!d.machines.empty())
         for (auto &m : d.machines)
             sound("INIT " + m.name, m.prompt + ". Turn nothing: its fresh INIT is recorded as it is", -1, m.drum);
-    else
+    else {
         sound("INIT", "Load the INIT program fresh on the synth and turn nothing, then GO", -1, false);
+        /* the same key again and again, every voice in turn: how much the synth differs from itself */
+        const int voices = std::clamp(d.voices, 1, 16), rounds = voices > 8 ? 2 : voices > 1 ? 3 : 8;
+        for (int r = 0; r < rounds; ++r)
+            for (int i = 0; i < voices; ++i) {
+                Step s;
+                s.test = T_PVOICE, s.group = -1, s.keepPatch = true;
+                s.note = 48, s.velocity = 100, s.holdS = 0.7f, s.tailS = 1.5f, s.tailUntil = U_SILENCE;
+                s.x = (float)i, s.y = (float)r;
+                s.name = "INIT VOICE " + std::to_string(i + 1) + " / " + std::to_string(voices) + "  ROUND " + std::to_string(r + 1);
+                plan.push_back(s);
+            }
+    }
     count = std::max(0, count);
     if (!byProgram) {
         static const char *kind[6] = {"a BASS", "a PAD", "a LEAD", "a PLUCK", "BRASS or STRINGS", "your FAVOURITE"};
@@ -3450,7 +3594,7 @@ std::vector<Step> makeJobPlan(const std::vector<JobItem> &items, const Timing &t
 
 const char *dumpName(int k)
 {
-    static const char *n[kDumpKinds] = {"NO DUMP", "PROPHET REV2", "PROPHET 6", "TRIGON-6", "OWN (HEX)", "TAKE 5"};
+    static const char *n[kDumpKinds] = {"NO DUMP", "PROPHET REV2", "PROPHET 6", "TRIGON-6", "OWN (HEX)", "TAKE 5", "FOURM", "PROPHET 12", "PROPHET-5 / -10"};
     return k >= 0 && k < kDumpKinds ? n[k] : "?";
 }
 
@@ -3462,7 +3606,25 @@ int dumpForDevice(const std::string &n)
         return DUMP_PROPHET6;
     if (n == "PROPHET REV2")
         return DUMP_REV2;
+    if (n == "SEQUENTIAL FOURM")
+        return DUMP_FOURM;
+    if (n == "SEQUENTIAL PROPHET 12")
+        return DUMP_PROPHET12;
+    if (n == "SEQUENTIAL PROPHET-5 / PROPHET-10")
+        return DUMP_PROPHET5;
     return DUMP_NONE;
+}
+
+std::vector<uint8_t> unpackDump(const std::vector<uint8_t> &x)
+{
+    std::vector<uint8_t> out;
+    if (x.size() < 14 || x[0] != 0xF0 || x[1] != 0x01 || x.back() != 0xF7)
+        return out;
+    size_t i = x[3] == 0x02 ? 6 : 4;   /* (0x02, a program: its bank and number first; 0x03, the edit buffer) */
+    for (; i + 1 < x.size() - 1; i += 8)
+        for (size_t k = 1; k < 8 && i + k < x.size() - 1; ++k)
+            out.push_back((uint8_t)(x[i + k] | (((x[i] >> (k - 1)) & 1) << 7)));
+    return out;
 }
 
 std::vector<uint8_t> dumpRequest(int kind, int bank, int program, const std::string &custom)
@@ -3474,6 +3636,9 @@ std::vector<uint8_t> dumpRequest(int kind, int bank, int program, const std::str
     case DUMP_PROPHET6: return {0xF0, 0x01, 0x2D, 0x06, 0xF7};
     case DUMP_TRIGON6: return {0xF0, 0x01, 0x33, 0x06, 0xF7};
     case DUMP_TAKE5: return {0xF0, 0x01, 0x35, 0x06, 0xF7};
+    case DUMP_FOURM: return {0xF0, 0x01, 0x3B, 0x06, 0xF7};
+    case DUMP_PROPHET12: return {0xF0, 0x01, 0x2A, 0x06, 0xF7};
+    case DUMP_PROPHET5: return {0xF0, 0x01, 0x31, 0x06, 0xF7};
     case DUMP_CUSTOM: {
         std::vector<uint8_t> out;
         std::string tok;

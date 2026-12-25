@@ -1,4 +1,14 @@
 ## Unreleased
+- TWIN SCAN, the new first choice under RECORD (and a button in the expert view): one run that brings everything a plugin needs to become the synth's twin. The INIT untouched, every voice, every knob that sounds, check patches, real sounds. Help it at the start, then leave it alone. [major]
+- Every knob, not just the filter and the envelopes: second oscillator, sub, sync, FM, mixer, noise, LFOs, poly mod, unison, reverb and every effect type, each set up so it can be heard. Tables for Take 5, Prophet 6, Prophet 12, Rev2, Prophet-5 / -10 and the Fourm; other synths by MIDI use the knobs they have.
+- One voice: on these synths C0PYC4T tries recording every knob on one and the same voice, and does so when the synth repeats itself better that way. Until now each note came from another voice, and the voices' small differences ended up in the curves.
+- It looks closer by itself: from its recordings it predicts the sound between two knob positions, records it, and goes on only where it was wrong.
+- The finish line: it measures how much the synth differs from itself, key after key. A plugin no further away than that can't be told from the synth. It is in the report.
+- Read back: on synths that send their sound by SysEx every number is checked in the synth's own data. Numbers it did not take and knobs without effect are named.
+- New synth: Sequential Fourm (by NRPN, nothing by hand). From Sequential's MIDI implementation, not tried on a Fourm yet: run MAP CHECK first.
+- Less to set by hand: waves on the Take 5, Prophet 6 and Prophet 12, noise and the LFO's destination on the Prophet 12, the LFO's routing on the Prophet-5 / -10. SOUND MATCH reads the sounds' data on the Prophet 12, Prophet-5 / -10 and Fourm too.
+- Fixed: in the expert view the BEST mark over the level still showed the old, too hot range.
+- TWIN SCAN writes FLAC: about half the size of WAV, nothing lost.
 
 ## 2.4
 - SOUND MATCH, the new first choice under RECORD (and by START in the expert view): records the synth as it really sounds instead of one oscillator with everything else off. First its INIT untouched, then real sounds - each as low, middle and high notes, soft, hard, a stab and a chord - then cutoff, resonance and drive moving on them. About 8 minutes. On a Take 5, Prophet 6 and Rev2 the 10 programs switch by themselves and their data is read by SysEx, so every recording comes with its exact settings. Other synths: 6 sounds loaded by hand, with a photo of the settings. Digitone II: the untouched INIT of each machine.

@@ -1139,7 +1139,7 @@ void Panel::build()
     deep->enabled = [this] { return !proc.running() && !proc.device.isDrum() && cc::groupNeeds(proc.device, cc::G_DEEP).empty(); };
     deep->onDown = [this] {
         proc.setParam("deep", proc.value("deep") > 0.5f ? 0.0f : 1.0f);
-        proc.setParam("match", 0.0f);
+        proc.setParam("match", 0.0f), proc.setParam("twin", 0.0f);
         proc.deviceChanged();
     };
     knob("hold", 818.0f, 498.0f, 38.0f, dfui::KS_BLACK_POINTER, next());
@@ -1221,7 +1221,7 @@ void Panel::build()
         double left = 0.0;
         const auto &plan = proc.runner.plan();
         std::vector<cc::Step> rest(plan.begin() + juce::jlimit(0, (int)plan.size(), i + 1), plan.end());
-        left = cc::estimateSeconds(rest, proc.timing());
+        left = cc::estimateSeconds(rest, proc.timing()) + (proc.session != nullptr && proc.session->twin ? proc.twinAhead : 0.0);
         return minutes(left) + " LEFT";
     };
     labels[stepL] = "PROGRESS";
@@ -1246,7 +1246,18 @@ void Panel::build()
     sm->lit = [this] { return proc.matchOn() ? 1.0f : 0.0f; };
     sm->enabled = [this] { return !proc.running() && !proc.device.isDrum(); };
     sm->onDown = [this] {
-        proc.setParam("match", proc.value("match") > 0.5f ? 0.0f : 1.0f);
+        proc.setParam("match", proc.matchOn() ? 0.0f : 1.0f);
+        proc.setParam("deep", 0.0f), proc.setParam("twin", 0.0f);
+        proc.deviceChanged();
+    };
+    /* (TWIN SCAN: everything in one run; DETAIL is how closely it looks) */
+    auto *tw = add<Btn>(1218.0f, 668.0f, 92.0f, 22.0f, next());
+    tw->legend = "TWIN SCAN";
+    tw->ledColour = col::GREEN;
+    tw->lit = [this] { return proc.twinOn() ? 1.0f : 0.0f; };
+    tw->enabled = [this] { return !proc.running() && proc.twinPossible(); };
+    tw->onDown = [this] {
+        proc.setParam("twin", proc.value("twin") > 0.5f ? 0.0f : 1.0f);
         proc.setParam("deep", 0.0f);
         proc.deviceChanged();
     };
@@ -1777,8 +1788,8 @@ juce::Image Panel::makeBackground(juce::Rectangle<float> area, float sc)
         for (int i = 0; i < 6; ++i)
             text(g, dbs[i], 664.0f + 326.0f * (dbv[i] + 60.0f) / 60.0f, 656.0f, 9.5f, PS, true, 30.0f);
         {
-            /* the target: -18 .. -6 dB */
-            const float x0 = 664.0f + 326.0f * 42.0f / 60.0f, x1 = 664.0f + 326.0f * 54.0f / 60.0f;
+            /* the target: -24 .. -14 dB, as LEVEL CHECK and the simple view say */
+            const float x0 = 664.0f + 326.0f * 36.0f / 60.0f, x1 = 664.0f + 326.0f * 46.0f / 60.0f;
             g.setColour(col::GREEN.withAlpha(0.8f));
             g.drawLine(x0, 610.0f, x1, 610.0f, 1.6f);
             g.drawLine(x0, 610.0f, x0, 615.0f, 1.6f);

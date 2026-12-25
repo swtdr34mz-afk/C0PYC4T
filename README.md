@@ -19,12 +19,31 @@ VST3 and the app on Windows, macOS and Linux, AU on the Mac, LV2 on Linux.
 1. Put C0PYC4T on the **audio track** your synth's audio comes in on (input monitoring on). Its MIDI goes to the synth
    **through the DAW** (C0PYC4T's MIDI out: route it to the synth's MIDI track or port) or **straight to a MIDI port**
    (click MIDI OUT: best for timing, and the only way for SysEx).
-2. Pick the **device** in the bar on top: how C0PYC4T reaches your synth. Built in: **PROPHET REV2** (its NRPNs) and
-   **GENERIC CC** (the standard sound controllers: CC 74 cutoff, 71 resonance, 73 attack, 75 decay, 72 release). NOTES
-   tells you what to set on the synth (for the Rev2: GLOBALS > MIDI Param Rcv: NRPN).
-3. **CHECK** plays one note: the level should be between -12 and -6 dB, the pitch right.
-4. **START.** NORMAL takes about ten minutes. Don't touch the synth. The ZIP is made by itself at the end
+2. Pick the **device** in the bar on top: how C0PYC4T reaches your synth. Built in: Sequential
+   Take 5, Fourm, Prophet-5 / -10, 6, 12 and Rev2, Moog Matriarch and Sub 37, Digitone II, Hydrasynth, PolyBrute 12 and
+   more, and **GENERIC CC** (the standard sound controllers: CC 74 cutoff, 71 resonance, 73 attack, 75 decay, 72
+   release). NOTES tells you what to set on the synth (for the Rev2: GLOBALS > MIDI Param Rcv: NRPN).
+3. **CHECK** plays one note: the level should be between -24 and -14 dB, the pitch right.
+4. **TWIN SCAN**, **START.** Load the INIT when it asks, GO, then don't touch the synth. The ZIP is made by itself at the end
    (Documents / SWTD AUDIO / C0PYC4T); **STOP** packs the steps finished so far.
+
+## TWIN SCAN
+
+One run that brings everything a plugin needs to become the synth's twin:
+
+1. **The untouched sound**: the INIT as it is, low, middle, high, soft, hard, a stab, a chord.
+2. **The voices**: the same key again and again. How much the synth differs from itself is the finish line: a plugin no
+   further away than that can't be told from it. Then the same key on *one* voice: if the synth repeats itself better
+   there, every knob is recorded on it, so the voices' differences don't end up in the knobs' curves.
+3. **Read back** (synths that send their sound by SysEx): every number changed once and looked up in the synth's own data.
+4. **Every knob that sounds**, each set up so that it can be heard (a table per synth: `core/Panels.cpp`; without one,
+   the MAP's knobs). First a few positions. Then C0PYC4T predicts the sound between two of them, records it, and goes on
+   dividing only where it was wrong.
+5. **Check patches**: many knobs at random at once, never used for tuning.
+6. **Real sounds**: program after program, their data by SysEx (or six sounds loaded by hand, at the start).
+
+`profile.json` holds every step's raw values, the own spread and, per knob, how well what lies between the recordings is
+predicted. Its recordings are FLAC.
 
 ## Your own synth: the MAP
 
@@ -107,7 +126,7 @@ pictures.
 ## Layout
 
 ```
-core/       the device, the test plan, the runner (MIDI out, audio in, one recording per step), the analysis
+core/       the device, TWIN SCAN (Twin) and its tables (Panels), the test plan, the runner (MIDI out, audio in, one recording per step), the analysis
 src/        the plugin: processor, the package (WAV, JSON, report, ZIP), device files, MIDI ports, the editor
 src/ui/     the panel (Panel) and its photo-real parts (Render)
 tests/      the core's tests and the simulated synth

@@ -16,8 +16,10 @@ const char *testKey(int t)
                               "filter_env_decay", "filter_env_attack", "amp_attack", "amp_decay", "amp_release", "lfo", "velocity", "drift", "drive",
                               "drum_hit", "drum_repeat", "drum_pitch", "drum_decay", "drum_tone", "map_check", "preset", "self_oscillation",
                               "deep_pair", "deep_random", "deep_chord", "deep_moving", "deep_reference",
-                              "machine_picked", "machine_reference", "machine_knob", "machine_pair", "machine_random"};
-    return t >= 0 && t <= cc::T_MRAND ? n[t] : "?";
+                              "machine_picked", "machine_reference", "machine_knob", "machine_pair", "machine_random",
+                              "voice", "one_voice", "read_back", "panel_reference", "panel_knob", "panel_check"};
+    static_assert(sizeof n / sizeof n[0] == cc::kTests, "a word for every test");
+    return t >= 0 && t < cc::kTests ? n[t] : "?";
 }
 const char *detailName(int d)
 {
@@ -48,6 +50,46 @@ Session::Session(const cc::Device &d, std::vector<cc::Step> p, const cc::Timing 
     folder = base.getNonexistentChildFile(name, "", false);
 }
 
+void Session::grow(const std::vector<cc::Step> &more)
+{
+    const juce::ScopedLock sl(lock);
+    plan.insert(plan.end(), more.begin(), more.end());
+    res.resize(plan.size());
+}
+
+cc::Results Session::results() const
+{
+    const juce::ScopedLock sl(lock);
+    cc::Results r;
+    for (size_t i = 0; i < plan.size(); ++i)
+        if (res[i].done)
+            r.push_back({plan[i], res[i].a});
+    return r;
+}
+
+void Session::readBack()
+{
+    /* the sound's data with one number changed, against the data at rest: which bytes are that number's */
+    std::map<int, std::vector<juce::uint8>> last;
+    for (auto &d : dumps)
+        if (d.first >= 1000)
+            last[d.first - 1000] = d.second;
+    const auto rest = last.count(0) ? cc::unpackDump(last[0]) : std::vector<uint8_t>();
+    if (rest.empty())
+        return;
+    for (auto &d : last) {
+        const auto now = d.first > 0 ? cc::unpackDump(d.second) : std::vector<uint8_t>();
+        if (now.size() != rest.size())
+            continue;
+        Back b;
+        b.state = d.first - 1;
+        for (size_t i = 0; i < now.size() && b.changed.size() < 16; ++i)
+            if (now[i] != rest[i])
+                b.changed.push_back({(int)i, rest[i], now[i]});
+        backs.push_back(b);
+    }
+}
+
 void Session::add(const cc::Take &meta, std::vector<float> l, std::vector<float> r)
 {
     if (meta.step < 0 || meta.step >= (int)plan.size())
@@ -61,6 +103,8 @@ void Session::add(const cc::Take &meta, std::vector<float> l, std::vector<float>
     cc::Analysis a = cc::analyse(mono, sr, t, s, floorDb.load());
     if (s.test == cc::T_NOISE && meta.step == 0)
         floorDb = a.rmsDb;
+    if (twin)
+        a.print = cc::fingerprint(t, sr, a);
     {
         const juce::ScopedLock sl(lock);
         if (s.test == cc::T_FREF)
@@ -86,13 +130,15 @@ void Session::add(const cc::Take &meta, std::vector<float> l, std::vector<float>
         er += (double)t.r[(size_t)i] * t.r[(size_t)i];
     }
     const bool mono1 = same || er < el * 0.001 || el < er * 0.001;
-    const auto groupWord = s.test == cc::T_PRESET ? juce::String("preset") : juce::String(cc::groupName(s.group < 0 ? 0 : s.group, dev.isDrum()));
-    const auto fname = juce::String(meta.step).paddedLeft('0', 3) + " " + safeName(groupWord).toLowerCase() + " - " + safeName(juce::String(s.name)).toLowerCase() + ".wav";
-    auto file = folder.getChildFile("wav").getChildFile(s.test == cc::T_NOISE && meta.step == 0 ? juce::String("000 noise floor.wav") : fname);
+    const auto groupWord = s.test >= cc::T_PVOICE && s.test <= cc::T_PCHECK ? juce::String(s.test == cc::T_PKNOB ? "knob" : "twin") : s.test == cc::T_PRESET ? juce::String("preset") : juce::String(cc::groupName(s.group < 0 ? 0 : s.group, dev.isDrum()));
+    const auto fname = juce::String(meta.step).paddedLeft('0', 3) + " " + safeName(groupWord).toLowerCase() + " - " + safeName(juce::String(s.name)).toLowerCase() + (twin ? ".flac" : ".wav");   /* (TWIN SCAN: hundreds of recordings - half the size, nothing lost) */
+    auto file = folder.getChildFile("wav").getChildFile(s.test == cc::T_NOISE && meta.step == 0 ? juce::String(twin ? "000 noise floor.flac" : "000 noise floor.wav") : fname);
     file.deleteFile();
-    {
+    if (s.test != cc::T_PREAD) {   /* (READ BACK plays nothing) */
         std::unique_ptr<juce::OutputStream> os(file.createOutputStream());
-        juce::WavAudioFormat wav;
+        juce::WavAudioFormat wavFormat;
+        juce::FlacAudioFormat flacFormat;
+        juce::AudioFormat &wav = twin ? static_cast<juce::AudioFormat &>(flacFormat) : wavFormat;
         const std::unordered_map<juce::String, juce::String> info{
             {juce::WavAudioFormat::bwavDescription, juce::String("C0PYC4T: ") + juce::String(dev.name) + " - " + juce::String(s.name)},
             {juce::WavAudioFormat::bwavOriginator, "C0PYC4T " + version}};
@@ -110,10 +156,10 @@ void Session::add(const cc::Take &meta, std::vector<float> l, std::vector<float>
         auto &rr = res[(size_t)meta.step];
         rr.a = a;
         rr.a.truncated = meta.truncated || a.truncated;
-        rr.file = "wav/" + file.getFileName();
+        rr.file = s.test == cc::T_PREAD ? juce::String() : "wav/" + file.getFileName();
         rr.done = true;
         /* the same settings as an earlier step: does it sound the same? */
-        if (const auto key = presets ? std::string() : cc::sameSoundKey(dev, s); !key.empty()) {
+        if (const auto key = presets && !s.panel ? std::string() : cc::sameSoundKey(dev, s); !key.empty()) {
             const auto it = sameFirst.find(key);
             if (it == sameFirst.end())
                 sameFirst[key] = meta.step;
@@ -374,7 +420,54 @@ juce::var Session::toJson() const
     o->setProperty("noiseFloorDb", (double)floorDb.load());
     o->setProperty("clipped", clipped.load());
     if (match)
-        o->setProperty("mode", "sound_match");
+        o->setProperty("mode", twin ? "twin_scan" : "sound_match");
+    if (twin) {
+        const auto r = results();
+        const auto own = cc::ownSpread(r), one = cc::ownSpread(r, cc::T_PMONO);
+        auto *tw = new juce::DynamicObject();
+        tw->setProperty("ownSpreadDb", num(own.db, 2).getDoubleValue());
+        tw->setProperty("ownSpreadFarDb", num(own.farDb, 2).getDoubleValue());
+        tw->setProperty("voicesCents", num(own.cents, 1).getDoubleValue());
+        tw->setProperty("voicesLevelDb", num(own.levelDb, 2).getDoubleValue());
+        tw->setProperty("oneVoice", oneVoice);
+        tw->setProperty("oneVoiceSpreadDb", num(one.db, 2).getDoubleValue());
+        juce::Array<juce::var> st;
+        for (auto &p : dev.panel.state) {
+            auto *x = new juce::DynamicObject();
+            x->setProperty("kind", juce::String(cc::kindName(p.kind)));
+            x->setProperty("number", p.number);
+            x->setProperty("rest", p.rest);
+            if (!p.name.empty())
+                x->setProperty("name", juce::String(p.name));
+            st.add(juce::var(x));
+        }
+        tw->setProperty("rest", st);
+        juce::Array<juce::var> ks;
+        for (auto &k : cc::panelReport(dev, r)) {
+            const auto &pk = dev.panel.knobs[(size_t)k.knob];
+            auto *x = new juce::DynamicObject();
+            x->setProperty("name", juce::String(pk.full()));
+            x->setProperty("number", dev.panel.state[(size_t)pk.state].number);
+            x->setProperty("recordings", k.points);
+            x->setProperty("reachDb", num(k.reach, 1).getDoubleValue());
+            x->setProperty("betweenDb", num(k.worst, 1).getDoubleValue());
+            x->setProperty("noEffect", k.dead);
+            ks.add(juce::var(x));
+        }
+        tw->setProperty("knobs", ks);
+        juce::Array<juce::var> bs;
+        for (auto &b : backs) {
+            auto *x = new juce::DynamicObject();
+            x->setProperty("number", dev.panel.state[(size_t)b.state].number);
+            juce::Array<juce::var> cs;
+            for (auto &c : b.changed)
+                cs.add(juce::Array<juce::var>{c[0], c[1], c[2]});
+            x->setProperty("bytes", cs);   /* (byte, at rest, changed) */
+            bs.add(juce::var(x));
+        }
+        tw->setProperty("readBack", bs);
+        o->setProperty("twin", juce::var(tw));
+    }
     {
         juce::Array<juce::var> ch;
         for (auto &c : checks)
@@ -396,7 +489,7 @@ juce::var Session::toJson() const
         const auto &r = res[i];
         auto *x = new juce::DynamicObject();
         x->setProperty("index", (int)i);
-        x->setProperty("group", s.test == cc::T_PRESET ? juce::String("presets") : s.group < 0 ? juce::String("noise_floor") : juce::String(dev.isDrum() ? juce::String(cc::groupName(s.group, true)).toLowerCase() : juce::String(cc::groupKey(s.group))));
+        x->setProperty("group", s.test >= cc::T_PVOICE && s.test <= cc::T_PCHECK ? juce::String("twin") : s.test == cc::T_PRESET ? juce::String("presets") : s.group < 0 ? juce::String("noise_floor") : juce::String(dev.isDrum() ? juce::String(cc::groupName(s.group, true)).toLowerCase() : juce::String(cc::groupKey(s.group))));
         x->setProperty("test", testKey(s.test));
         x->setProperty("name", juce::String(s.name));
         x->setProperty("recorded", r.done);
@@ -418,6 +511,16 @@ juce::var Session::toJson() const
             for (int c : s.chord)
                 ns.add(c);
             x->setProperty("notes", ns);
+        }
+        if (s.panel) {   /* (everything at rest but these: number, raw) */
+            if (s.knob >= 0)
+                x->setProperty("knob", juce::String(dev.panel.knobs[(size_t)s.knob].full())), x->setProperty("position", num(s.x, 4).getDoubleValue());
+            auto *ps = new juce::DynamicObject();
+            for (auto &p : s.pset)
+                ps->setProperty(juce::String(dev.panel.state[(size_t)p.first].number), p.second);
+            x->setProperty("panel", juce::var(ps));
+            if (s.test == cc::T_PCHECK)
+                x->setProperty("holdout", true);
         }
         if (s.voice >= 0 && s.voice < (int)dev.drums.size()) {
             const auto &dv = dev.drums[(size_t)s.voice];
@@ -562,6 +665,20 @@ juce::String Session::reportHtml() const
         h << "<p class=warn>Some recordings clipped: the input was too loud for them.</p>";
     for (auto &c : checks)
         h << "<p class=warn>RUN CHECK - " << juce::String(c).replace("<", "&lt;") << "</p>";
+    if (twin) {
+        const auto r = results();
+        const auto own = cc::ownSpread(r), one = cc::ownSpread(r, cc::T_PMONO);
+        h << "<h2>TWIN SCAN</h2><p>The same key played again and again: this synth differs from itself by " << num(own.db, 1) << " dB (its voices are " << num(own.cents, 1)
+          << " cents and " << num(own.levelDb, 1) << " dB apart). A plugin no further away than that can not be told from it: this is the finish line.</p>";
+        if (oneVoice)
+            h << "<p>Every knob was recorded on one and the same voice: there it repeats itself within " << num(one.db, 1) << " dB.</p>";
+        h << "<table><tr><th>knob</th><th>recordings</th><th>how much it changes</th><th>least sure in between</th></tr>";
+        for (auto &k : cc::panelReport(dev, r))
+            h << "<tr><td>" << juce::String(dev.panel.knobs[(size_t)k.knob].full()).replace("<", "&lt;") << "</td><td>" << k.points << "</td><td>"
+              << (k.dead ? juce::String("<span class=warn>no effect</span>") : num(k.reach, 1) + " dB") << "</td><td>"
+              << (dev.panel.knobs[(size_t)k.knob].isSwitch() ? juce::String("-") : num(k.worst, 1) + " dB") << "</td></tr>";
+        h << "</table><h2>CURVES</h2>";
+    }
     if (stopped.load())
         h << "<p class=warn>Stopped before the end: only the finished steps are here.</p>";
     h << "<div class=grid>";
@@ -636,7 +753,7 @@ juce::String Session::reportHtml() const
             v = (a.cutoffHz > 1000.0f ? "over " : "under ") + num(a.cutoffHz, 0) + " Hz (out of range)";
         if (a.truncated)
             v << " (not settled)";
-        h << "<tr><td>" << (int)i << "</td><td>" << juce::String(s.name) << "</td><td>" << num(a.peakDb, 1) << " dB</td><td>"
+        h << "<tr><td>" << (int)i << "</td><td>" << juce::String(s.name).replace("<", "&lt;") << "</td><td>" << num(a.peakDb, 1) << " dB</td><td>"
           << (a.f0 > 0.0f ? num(a.f0, 2) + " Hz (" + num(a.cents, 1) + ")" : juce::String("-")) << "</td><td>" << v << "</td><td><a href=\"" << r.file << "\">"
           << r.file.fromFirstOccurrenceOf("/", false, false) << "</a></td></tr>";
     }
@@ -670,7 +787,7 @@ juce::File Session::pack()
             for (auto &d : dumps)
                 per[d.first].append(d.second.data(), d.second.size());
             for (auto &p : per)
-                dir.getChildFile((p.first < 0 ? juce::String(match ? "init" : "unknown") : "program " + juce::String(p.first).paddedLeft('0', 3)) + ".syx").replaceWithData(p.second.getData(), p.second.getSize());
+                dir.getChildFile((p.first == 1000 ? juce::String("panel at rest") : p.first > 1000 ? "panel " + juce::String(dev.panel.state[(size_t)(p.first - 1001)].number).paddedLeft('0', 4) : p.first < 0 ? juce::String(match ? "init" : "unknown") : "program " + juce::String(p.first).paddedLeft('0', 3)) + ".syx").replaceWithData(p.second.getData(), p.second.getSize());
         }
     }
     if (!presets || match) {
@@ -680,6 +797,15 @@ juce::File Session::pack()
             if (res[i].done)
                 got.push_back({plan[i], res[i].a});
         checks = cc::runCheck(dev, got);
+        if (twin) {
+            readBack();
+            juce::StringArray no;
+            for (auto &b : backs)
+                if (b.changed.empty())
+                    no.add(juce::String(dev.panel.state[(size_t)b.state].name));
+            if (!no.isEmpty())
+                checks.push_back(("NOT TAKEN: " + no.joinIntoString(", ") + ". The synth's own data did not change when C0PYC4T sent " + (no.size() > 1 ? "these" : "this")).toStdString());
+        }
     }
     if (jobText.isNotEmpty())
         folder.getChildFile("job.c0job").replaceWithText(jobText);
@@ -693,7 +819,8 @@ juce::File Session::pack()
            << "  profile.json  the device, what every step set on the synth, and what was measured\n"
            << "  report.html   the curves - open it in a browser\n"
            << (jobName.isNotEmpty() ? "  job.c0job     the job (" + jobName + "): which sound each recording is\n" : juce::String())
-           << (presets ? "  (PRESETS: the synth's own patches, each as single notes, two velocities and chords; sysex/ holds the patches' data, if the synth sent it)\n" : "")
+           << (twin ? "  (TWIN SCAN: the INIT, every voice, every knob, check patches, real sounds; recordings as .flac, nothing lost)\n" : "")
+           << (presets && !twin ? "  (PRESETS: the synth's own patches, each as single notes, two velocities and chords; sysex/ holds the patches' data, if the synth sent it)\n" : "")
            << "\n"
            << "Send the ZIP next to this folder to swtdr34mz on the Discord (https://discord.gg/38wPnGZb7):\n"
            << "with it the plugins of this synth can be made closer to the real thing. Thank you!\n";
