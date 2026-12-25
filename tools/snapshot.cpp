@@ -11,6 +11,7 @@
 #include "PluginProcessor.h"
 #include "ui/Render.h"
 #include <cstdio>
+#include <set>
 
 static int fails = 0;
 static void check(bool ok, const char *what)
@@ -68,7 +69,7 @@ struct Rig {
 
 static void quickPlan(CopycatProcessor &p, std::initializer_list<int> groups)
 {
-    p.setParam("match", 0.0f);
+    p.setParam("match", 0.0f), p.setParam("twin", 0.0f);
     for (int g = 0; g < cc::kTestGroups; ++g)
         p.setParam(CopycatProcessor::gid(g), 0.0f);
     for (int g : groups)
@@ -191,7 +192,7 @@ static int selftest()
         p.setPlayConfigDetails(2, 2, 48000.0, 256);
         p.prepareToPlay(48000.0, 256);
         p.label = "SELFTEST MATCH";
-        p.setParam("match", 1.0f);
+        p.setParam("match", 1.0f), p.setParam("twin", 0.0f);
         p.presetFirst = 3, p.presetCount = 2;
         Rig rig(p);
         const auto msg = p.start();
@@ -214,6 +215,73 @@ static int selftest()
             check(prof.getProperty("mode", "").toString() == "sound_match", "sound match: marked in profile.json");
             s->folder.deleteRecursively();
             p.lastZip.deleteFile();
+        }
+    }
+    {
+        /* TWIN SCAN: MAP CHECK, the INIT after a GO, the voices, every knob, looking closer, checks and sounds */
+        CopycatProcessor p;
+        p.setPlayConfigDetails(2, 2, 48000.0, 256);
+        p.prepareToPlay(48000.0, 256);
+        p.label = "SELFTEST TWIN";
+        check(p.twinOn(), "twin scan: what a new C0PYC4T offers first");
+        p.setParam("detail", 0.0f), p.setParam("hold", 0.5f), p.setParam("tail", 2.0f);
+        p.presetFirst = 3, p.presetCount = 1;
+        Rig rig(p);
+        juce::String msg = p.start();
+        for (int k = 0; k < 2 && !msg.startsWith("TWIN SCAN"); ++k) {
+            for (int i = 0; i < 48000 * 400 / 256 && p.mapping.load(); ++i) {
+                rig.block();
+                if (i % 8 == 0)
+                    p.messageThreadWork();
+            }
+            msg = p.takeMessage().fromFirstOccurrenceOf("TWIN SCAN", true, false);
+            if (msg.isEmpty())
+                msg = p.start();
+        }
+        check(msg.startsWith("TWIN SCAN"), ("twin scan: " + msg).toRawUTF8());
+        int gos = 0;
+        std::set<juce::String> lines;
+        const std::vector<juce::uint8> rest{0xF0, 1, 0x35, 3, 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 0xF7};
+        auto other = rest;
+        other[7] = 99;
+        for (int i = 0; i < 48000 * 3000 / 256 && !(p.session != nullptr && p.session->packed.load()); ++i) {
+            rig.block();
+            if (i % 8 == 0)
+                p.messageThreadWork(), lines.insert(p.twinLine);
+            if (p.waiting() && i % 64 == 0) {
+                p.go();
+                if (++gos == 1)   /* (what a synth with SysEx would have sent: at rest, one number taken, one not) */
+                    p.session->addDump(1000, rest), p.session->addDump(1001, other), p.session->addDump(1002, rest);
+            }
+            if (!p.running() || p.runner.hungry())
+                juce::Thread::sleep(1);
+        }
+        auto s = p.session;
+        check(s != nullptr && s->packed.load() && s->finished.load() == (int)s->plan.size(), "twin scan: every step recorded and packed");
+        check(gos == 1 && lines.size() >= 4, "twin scan: one GO, then through all its parts by itself");
+        if (s != nullptr) {
+            auto prof = juce::JSON::parse(s->folder.getChildFile("profile.json"));
+            auto tw = prof.getProperty("twin", {});
+            check(prof.getProperty("mode", "").toString() == "twin_scan" && tw.getProperty("knobs", {}).size() > 25, "twin scan: every knob in profile.json");
+            auto rb = tw.getProperty("readBack", {});
+            check(rb.size() == 2 && rb[0].getProperty("bytes", {}).size() == 1 && (int)rb[0].getProperty("bytes", {})[0][0] == 2 && (int)rb[0].getProperty("bytes", {})[0][2] == 99,
+                  "twin scan: READ BACK finds a number's byte");
+            juce::String checks;
+            for (auto &c : s->checks)
+                checks << juce::String(c) << "\n";
+            check(checks.contains("NOT TAKEN: OSC 2 FINE BESIDE OSC 1"), "twin scan: a number the synth did not take is named");
+            juce::int64 bytes = 0, samples = 0;
+            juce::AudioFormatManager fm;
+            fm.registerBasicFormats();
+            for (auto &f : s->folder.getChildFile("wav").findChildFiles(juce::File::findFiles, false)) {
+                std::unique_ptr<juce::AudioFormatReader> r(fm.createReaderFor(f));
+                if (r != nullptr)
+                    bytes += f.getSize(), samples += r->lengthInSamples;
+            }
+            std::printf("      %d steps, %.0f s recorded, ZIP %.0f MB\n", (int)s->plan.size(), (double)samples / 48000.0, (double)s->zipFile.getSize() / 1.0e6);
+            check(samples > 48000 * 200, "twin scan: its recordings can be read");
+            if (std::getenv("KEEP") == nullptr)
+                s->folder.deleteRecursively(), p.lastZip.deleteFile();
         }
     }
     {
@@ -271,7 +339,7 @@ static bool writePng(const juce::Image &img, const juce::String &path)
 static void demo(CopycatProcessor &proc, Rig &rig, double seconds)
 {
     proc.label = "REV2 16 #2041";
-    proc.setParam("match", 0.0f);
+    proc.setParam("match", 0.0f), proc.setParam("twin", 0.0f);
     proc.setParam("detail", 1.0f);
     for (int g = 0; g < cc::kTestGroups; ++g)
         proc.setParam(CopycatProcessor::gid(g), g == cc::G_DRIVE ? 0.0f : 1.0f);
@@ -407,21 +475,48 @@ int main(int argc, char **argv)
                 }
                 proc.mapCheck();
             }
-            if (f == (int)(8.5f * fps)) {
-                proc.stop();
-                for (int b = 0; b < 40; ++b) {
+            if (f == (int)(8.5f * fps)) {   /* (MAP CHECK to its end; RECORD: what there is to choose, then TWIN SCAN) */
+                for (int b = 0; b < 48000 * 400 / 256 && proc.mapping.load(); ++b) {
                     rig.block();
-                    proc.messageThreadWork();
+                    if (b % 8 == 0)
+                        proc.messageThreadWork();
                 }
-                proc.start();
+                proc.setParam("twin", 1.0f), proc.setParam("hold", 0.5f), proc.setParam("tail", 2.0f);
+                proc.presetCount = 1;
+                proc.deviceChanged();
             }
+            if (f == (int)(9.7f * fps))
+                for (int k = 0; k < 3 && !(proc.running() && !proc.mapping.load()); ++k) {
+                    proc.start();
+                    for (int b = 0; b < 48000 * 400 / 256 && proc.mapping.load(); ++b) {
+                        rig.block();
+                        if (b % 8 == 0)
+                            proc.messageThreadWork();
+                    }
+                }
+            if (proc.waiting() && t > 10.5f)
+                proc.go();
+            if (f == 13 * fps)
+                for (int b = 0; b < 48000 * 1500 / 256 && !(proc.session != nullptr && proc.session->packed.load()); ++b) {
+                    rig.block();
+                    if (b % 8 == 0)
+                        proc.messageThreadWork();
+                    if (!proc.running() || proc.runner.hungry())
+                        juce::Thread::sleep(1);
+                }
             const int step = t < 2.5f ? 0 : (t < 5.5f ? 1 : (t < 8.5f ? 2 : (t < 13.0f || !proc.lastZip.existsAsFile() ? 3 : 4)));
             pe->getFlow().refresh();   /* (the view's own timer: the results it shows) */
             pe->getFlow().showStep(step);
             /* the synth plays faster than the film runs */
-            const int per = t < 2.5f ? 4 : (t >= 8.5f && t < 13.0f ? 128 : 30);   /* (the run: about 2 min in 4.5 s) */
-            for (int b = 0; b < per; ++b)
+            const int per = t < 2.5f ? 4 : (t >= 10.5f && t < 13.0f ? 1700 : 30);   /* (the run: about a quarter of an hour in 2.5 s) */
+            for (int b = 0; b < per; ++b) {
                 rig.block();
+                if (per > 100 && b % 8 == 0) {
+                    proc.messageThreadWork();
+                    if (proc.runner.hungry())
+                        juce::Thread::sleep(1);
+                }
+            }
             proc.messageThreadWork();
             juce::Thread::sleep(2);
             pn.poll();
@@ -442,6 +537,8 @@ int main(int argc, char **argv)
     float scale = argc > 2 ? (float)std::atof(argv[2]) : 1.0f;
     if (std::getenv("MATCH") != nullptr)
         proc.setParam("match", 1.0f), proc.deviceChanged();
+    if (std::getenv("TWIN") != nullptr)
+        proc.setParam("twin", 1.0f), proc.deviceChanged();
     if (std::getenv("DEEP") != nullptr) {   /* (RECORD with DEEP SCAN chosen) */
         proc.setParam("deep", 1.0f);
         proc.setParam("detail", 2.0f);

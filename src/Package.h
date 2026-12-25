@@ -52,7 +52,9 @@ public:
     Session(const cc::Device &d, std::vector<cc::Step> plan, const cc::Timing &t, int detail, double sr, int channel, const juce::String &label,
             const juce::String &route, const juce::String &version);
     const cc::Device dev;
-    const std::vector<cc::Step> plan;
+    std::vector<cc::Step> plan;   /* (grows only while nothing is pending, on the message thread: grow) */
+    void grow(const std::vector<cc::Step> &more);
+    cc::Results results() const;  /* (every finished step so far) */
     const cc::Timing timing;
     const int detail;
     const double sr;
@@ -70,6 +72,8 @@ public:
 
     bool presets = false;         /* (a PRESETS run: the synth's own patches) */
     bool match = false;           /* (SOUND MATCH: the INIT and real sounds, untouched) */
+    bool twin = false;            /* (TWIN SCAN: everything; match and presets are on too) */
+    bool oneVoice = false;        /* (... its knobs recorded on one and the same voice) */
     juce::String jobText, jobName;   /* (a JOB run: the job itself, kept in the package as job.c0job) */
     /* (any thread) a SysEx message the synth sent while a program was loaded: written as sysex/program NNN.syx */
     void addDump(int program, std::vector<juce::uint8> data);
@@ -93,6 +97,13 @@ private:
     std::map<std::string, int> sameFirst;   /* (sameSoundKey: the first step that had it) */
     std::vector<std::pair<int, std::vector<juce::uint8>>> dumps;
     std::atomic<int> last{-1};
+    /* (TWIN SCAN, READ BACK) what each number changed in the synth's data */
+    struct Back {
+        int state = 0;
+        std::vector<std::array<int, 3>> changed;   /* byte, before, after */
+    };
+    std::vector<Back> backs;
+    void readBack();
     juce::var toJson() const;
     juce::String reportHtml() const;
 };

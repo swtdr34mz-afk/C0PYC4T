@@ -77,6 +77,8 @@ set(C0PYC4T_SOURCES
     src/ui/Flow.cpp
     src/ui/Render.cpp
     core/Copycat.cpp
+    core/Panels.cpp
+    core/Twin.cpp
     swtd-remote/SwtdRemote.cpp)
 target_sources(Copycat PRIVATE ${C0PYC4T_SOURCES})
 target_include_directories(Copycat PRIVATE core src swtd-remote)

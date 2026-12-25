@@ -8,7 +8,7 @@
  *    every control C0PYC4T moves, how it is sent (CC, NRPN, by hand, not at all), where it rests between tests, LEARN.
  *  - TESTS (middle, top): which tests run (a switch each, with a line if the synth lacks what it needs), DETAIL,
  *    HOLD, SETTLE, MAX TAIL.
- *  - INPUT (middle, bottom): the level (aim for -18 to -6 dB), LEVEL CHECK, the noise floor, MONITOR, CLIP, MIDI.
+ *  - INPUT (middle, bottom): the level (aim for -24 to -14 dB), LEVEL CHECK, the noise floor, MONITOR, CLIP, MIDI.
  *  - RUN (right): the screen (LIVE: the input and the last measurement; CURVES: what has been measured so far;
  *    STEPS: the plan), the step and the progress, START, PAUSE, SKIP, STOP, GO (a knob turned by hand), PACK, FOLDER.
  * A right click on any knob or switch opens the host's menu for its parameter (MIDI learn, automation). */

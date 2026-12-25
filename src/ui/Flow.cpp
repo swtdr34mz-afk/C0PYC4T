@@ -216,7 +216,18 @@ juce::Rectangle<float> Flow::stepBox(int i) const
 juce::Rectangle<float> Flow::rowBox(int i) const { return {X_L + 20.0f, Y_TOP + 34.0f + (float)i * 76.0f, W_L - 40.0f, 64.0f}; }
 juce::Rectangle<float> Flow::mainBox() const { return {X_R + 34.0f, Y_TOP + H_BOX - 128.0f, 600.0f, 96.0f}; }
 juce::Rectangle<float> Flow::smallBox(int i) const { return {X_R + 660.0f + (float)i * 202.0f, Y_TOP + H_BOX - 128.0f, 188.0f, 96.0f}; }
-juce::Rectangle<float> Flow::detailBox(int i) const { return {X_R + 34.0f + (float)i * 206.0f, Y_TOP + 250.0f, 194.0f, 92.0f}; }
+/* 0 SOUND MATCH, 1..3 QUICK NORMAL FINE, 4 DEEP SCAN, 5 TWIN SCAN, 6..8 its three lengths */
+juce::Rectangle<float> Flow::detailBox(int i) const
+{
+    const float x = X_R + 34.0f, y = Y_TOP + 236.0f;
+    if (i == 5)
+        return {x, y, 380.0f, 100.0f};
+    if (i >= 6)
+        return {x + 392.0f + (float)(i - 6) * 134.0f, y, 126.0f, 100.0f};
+    if (i == 0)
+        return {x, y + 160.0f, 194.0f, 78.0f};
+    return {x + (float)i * 206.0f, y + 160.0f, 194.0f, 78.0f};
+}
 
 bool Flow::stepDone(int s) const
 {
@@ -244,7 +255,7 @@ Flow::Where Flow::at(juce::Point<float> q) const
         if (smallBox(i).contains(q))
             return {i == 0 ? H_SECOND : H_THIRD};
     if (step == 3 && !proc.running())
-        for (int i = 0; i < 5; ++i)
+        for (int i = 0; i < (proc.twinOn() ? 9 : 6); ++i)
             if (detailBox(i).contains(q))
                 return {H_DETAIL, i};
     return {};
@@ -300,15 +311,18 @@ void Flow::act(int what, int a)
     case H_IN: anchorAt(rowBox(3)); panel.inMenu(&anchor); break;
     case H_DETAIL:
         /* (DEEP SCAN: every knob together, at its biggest size) */
-        if (a == 0 && proc.device.isDrum())
+        if ((a == 0 && proc.device.isDrum()) || (a >= 5 && !proc.twinPossible()))
             break;
-        if (a > 0)
+        if (a >= 6)
+            proc.setParam("detail", (float)(a - 6));
+        if (a > 0 && a < 5)
             if (auto *pp = proc.params.getParameter("detail"))
                 pp->setValueNotifyingHost(pp->convertTo0to1((float)juce::jmin(a - 1, 2)));
         if (auto *pp = proc.params.getParameter("deep"))
             pp->setValueNotifyingHost(a == 4 ? 1.0f : 0.0f);
         if (auto *pp = proc.params.getParameter("match"))
             pp->setValueNotifyingHost(a == 0 ? 1.0f : 0.0f);
+        proc.setParam("twin", a >= 5 ? 1.0f : 0.0f);
         proc.deviceChanged();
         break;
     case H_MAIN:
@@ -487,8 +501,10 @@ void Flow::paint(juce::Graphics &g)
     case 3:
         title = proc.waiting() ? "Your turn" : (run ? "Recording" : "Record your synth");
         text = proc.waiting() ? juce::String("Do as it says below, then press GO.")
+                              : proc.twinOn() ? juce::String("TWIN SCAN is the one run that brings everything: the untouched sound, every voice, every knob, real sounds. "
+                                                             "It finds by itself where to look closer. Help it at the start, then leave it alone.")
                               : proc.matchOn() ? juce::String("SOUND MATCH records the synth as it really sounds: the INIT untouched, then real sounds, then a few knobs moving. "
-                                                              "This is what makes a plugin close. Start here; the other tests are for details.")
+                                                              "A short first impression; TWIN SCAN has all of it and every knob.")
                               : (proc.value("deep") > 0.5f
                                  ? juce::String("DEEP SCAN turns many knobs at once: pairs on a grid, hundreds of random patches, knobs moving. "
                                                 "Do a normal recording first. Only knobs sent by MIDI, nothing by hand.")
@@ -607,24 +623,36 @@ void Flow::paint(juce::Graphics &g)
         }
     } else if (step == 3) {
         if (!run) {
-            const char *dn[5] = {"SOUND MATCH", "QUICK", "NORMAL", "FINE", "DEEP SCAN"};
-            const bool deepOk = cc::groupNeeds(proc.device, cc::G_DEEP).empty();
-            const char *dd[5] = {proc.device.isDrum() ? "synths only" : "real sounds, start here", "single knobs, short", "single knobs, more", "single knobs, long", deepOk ? "knobs together" : "needs knobs by MIDI"};
-            const bool deep = proc.value("deep") > 0.5f;
-            const int cur = proc.matchOn() ? 0 : deep ? 4 : 1 + (int)proc.value("detail");
-            for (int i = 0; i < 5; ++i) {
+            const bool deepOk = cc::groupNeeds(proc.device, cc::G_DEEP).empty(), twinOk = proc.twinPossible();
+            const bool deep = proc.value("deep") > 0.5f, twin = proc.twinOn();
+            const int cur = twin ? 5 : proc.matchOn() ? 0 : deep ? 4 : 1 + (int)proc.value("detail");
+            const juce::String dn[9] = {"SOUND MATCH", "QUICK", "NORMAL", "FINE", "DEEP SCAN", "TWIN SCAN", "SHORT", "NORMAL", "LONG"};
+            const juce::String dd[9] = {proc.device.isDrum() ? "synths only" : "real sounds, 8 min", "single knobs, short", "single knobs, more", "single knobs, long",
+                                        deepOk ? "knobs together" : "needs knobs by MIDI",
+                                        twinOk ? "everything in one run - start here" : proc.device.isDrum() ? "synths only" : !proc.device.machines.empty() ? "not for machines: SOUND MATCH, then DEEP SCAN" : "needs knobs by MIDI",
+                                        "", "", ""};
+            for (int i = 0; i < 9; ++i) {
+                if (i >= 6 && !twin)
+                    continue;
                 const auto r = detailBox(i);
-                const bool on = i == cur, over = hov.what == H_DETAIL && hov.a == i;
+                const bool on = i == cur || (twin && i == 6 + (int)proc.value("detail")), over = hov.what == H_DETAIL && hov.a == i, off = i == 5 && !twinOk;
                 juce::Path box;
                 box.addRoundedRectangle(r, 5.0f);
                 g.setColour((on ? PU : CY).withAlpha(on ? 0.18f : (over ? 0.08f : 0.03f)));
                 g.fillPath(box);
                 glowStroke(g, box, on ? PU : CY.withAlpha(over ? 0.6f : 0.3f), on ? 1.6f : 1.0f);
-                dotText(g, dn[i], {r.getX() + 16.0f, r.getY() + 14.0f, r.getWidth() - 32.0f, 24.0f}, 18.0f, on ? PU.brighter(0.4f) : CY, juce::Justification::centredLeft, on || over);
-                bodyText(g, dd[i], {r.getX() + 16.0f, r.getY() + 50.0f, r.getWidth() - 24.0f, 30.0f}, 16.0f, DIMT, 1);
+                if (i >= 6) {
+                    dotText(g, dn[i], r.reduced(6.0f, 0.0f), 15.0f, on ? PU.brighter(0.4f) : CY, juce::Justification::centred, true);
+                    continue;
+                }
+                const bool big = i == 5;
+                dotText(g, dn[i], {r.getX() + 16.0f, r.getY() + (big ? 18.0f : 12.0f), r.getWidth() - 32.0f, big ? 30.0f : 24.0f}, big ? 26.0f : 17.0f,
+                        on ? PU.brighter(0.4f) : off ? DIMT : CY, juce::Justification::centredLeft, !off);
+                bodyText(g, dd[i], {r.getX() + 16.0f, r.getY() + (big ? 60.0f : 42.0f), r.getWidth() - 24.0f, 30.0f}, big ? 18.0f : 16.0f, DIMT, 1);
             }
-            dotText(g, juce::String(proc.planSteps) + " STEPS, ABOUT " + juce::String(juce::jmax(1, (int)std::lround(proc.planSeconds / 60.0))) + " MIN",
-                    {result.getX(), detailBox(0).getBottom() + 26.0f, result.getWidth(), 20.0f}, 14.0f, CY, juce::Justification::centredLeft);
+            dotText(g, "OR ONE PART OF IT", {result.getX(), detailBox(0).getY() - 30.0f, 400.0f, 16.0f}, 12.0f, DIMT, juce::Justification::centredLeft);
+            dotText(g, (twin ? juce::String("ABOUT ") : juce::String(proc.planSteps) + " STEPS, ABOUT ") + juce::String(juce::jmax(1, (int)std::lround(proc.planSeconds / 60.0))) + " MIN",
+                    {result.getX(), detailBox(0).getBottom() + 20.0f, result.getWidth(), 20.0f}, 14.0f, CY, juce::Justification::centredLeft);
         } else {
             const int i = proc.runner.stepIndex.load(), n = juce::jmax(1, proc.runner.stepsTotal.load());
             const float f = ((float)i + proc.runner.stepProgress.load()) / (float)n;
@@ -637,6 +665,18 @@ void Flow::paint(juce::Graphics &g)
                 scope(g, proc, result.withTrimmedTop(result.getHeight() - 170.0f), CY);
             dotText(g, juce::String(juce::jmin(i + 1, n)) + " / " + juce::String(n), {result.getX(), result.getY() + 30.0f, 300.0f, 22.0f}, 16.0f, CY,
                     juce::Justification::centredLeft);
+            if (proc.session != nullptr && proc.session->twin) {
+                /* (what it is at, and whether somebody has to stay) */
+                bool hands = false;
+                double left = proc.twinAhead;
+                for (size_t q = (size_t)juce::jmax(0, i); q < plan.size(); ++q)
+                    hands = hands || (plan[q].manual && ((int)q > i || proc.waiting()));
+                left += cc::estimateSeconds({plan.begin() + juce::jlimit(0, (int)plan.size(), i + 1), plan.end()}, proc.timing());
+                dotText(g, proc.twinLine, {result.getX() + 310.0f, result.getY() + 30.0f, result.getWidth() - 310.0f, 22.0f}, 16.0f, PU.brighter(0.4f), juce::Justification::centredRight);
+                if (!proc.waiting() && !proc.runner.isPaused())
+                    bodyText(g, "About " + juce::String(juce::jmax(1, (int)std::lround(left / 60.0))) + " min left. " + (hands ? "Stay near: it needs you again." : "It runs alone now: leave the synth alone."),
+                             {result.getX(), result.getY() + 100.0f, result.getWidth(), 30.0f}, 19.0f, TXT.withAlpha(0.8f), 1);
+            }
             if (i >= 0 && i < (int)plan.size()) {
                 dotText(g, juce::String(plan[(size_t)i].name), {result.getX(), result.getY() + 64.0f, result.getWidth(), 22.0f}, 16.0f, CY, juce::Justification::centredLeft);
                 if (proc.runner.clipStop()) {

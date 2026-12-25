@@ -26,6 +26,9 @@ struct Model {
     int64_t t = 0;
     bool manualCutoff = false;
     float handCutoff = 1.0f;
+    /* (voices that are not quite alike: each key takes the next one; empty: all the same) */
+    std::vector<double> voiceCents, voiceCut;
+    int voice = -1;
 
     int get(int n, int def) const
     {
@@ -43,6 +46,7 @@ struct Model {
         if (st == 0x90 && m.d[2] > 0) {
             note = m.d[1], vel = m.d[2], gate = true, envStage = 1, fStage = 1;
             fenv = 0.0;
+            voice = get(168, 0) > 0 && get(169, 1) == 0 ? 0 : voice + 1;   /* (unison with one voice: always the first) */
         } else if (st == 0x80 || (st == 0x90 && m.d[2] == 0)) {
             if (m.d[1] == note)
                 gate = false, envStage = 3, fStage = 3;
@@ -102,7 +106,7 @@ struct Model {
         lfoPh += lr / sr;
         lfoPh -= std::floor(lfoPh);
         const double tri = lfoPh < 0.5 ? 4.0 * lfoPh - 1.0 : 3.0 - 4.0 * lfoPh;
-        const double f = 440.0 * std::pow(2.0, (note - 69) / 12.0 + tri * la);
+        const double f = 440.0 * std::pow(2.0, (note - 69) / 12.0 + tri * la + (voiceCents.empty() ? 0.0 : voiceCents[(size_t)voice % voiceCents.size()] / 1200.0));
         phase += f / sr;
         phase -= std::floor(phase);
         const int wave = get(2, 1);
@@ -110,6 +114,8 @@ struct Model {
         osc += get(14, 0) / 127.0 * 0.5 * nd(rng);
         /* the filter: four one-poles, resonance by feedback; the cutoff's knob over 10 octaves from 20 Hz */
         double knob = (manualCutoff ? handCutoff : get(15, 164) / 164.0) + (get(20, 127) - 127) / 127.0 * 0.6 * fenv;
+        if (!voiceCut.empty())
+            knob += voiceCut[(size_t)voice % voiceCut.size()];
         const double fc = std::min(18000.0, cutoffHz(knob));
         const double g = 1.0 - std::exp(-2.0 * 3.14159265 * fc / sr);
         const double k = 3.6 * get(16, 0) / 127.0;

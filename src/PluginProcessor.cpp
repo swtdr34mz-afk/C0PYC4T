@@ -4,6 +4,7 @@
 #include "SwtdGesture.h"
 #include "PluginEditor.h"
 #include <cmath>
+#include <set>
 
 namespace
 {
@@ -37,6 +38,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout CopycatProcessor::layout()
     l.add(std::make_unique<AudioParameterBool>(ParameterID{"monitor", 1}, "Monitor", true));
     l.add(std::make_unique<AudioParameterBool>(ParameterID{"deep", 1}, "Deep scan", false));
     l.add(std::make_unique<AudioParameterBool>(ParameterID{"match", 1}, "Sound match", true));
+    l.add(std::make_unique<AudioParameterBool>(ParameterID{"twin", 1}, "Twin scan", true));
     for (int g = 0; g < cc::kTestGroups; ++g)
         l.add(std::make_unique<AudioParameterBool>(ParameterID{gid(g), 1}, juce::String("Test ") + cc::groupName(g), true));
     return l;
@@ -426,6 +428,15 @@ cc::Timing CopycatProcessor::timing() const
 
 std::vector<cc::Step> CopycatProcessor::previewPlan() const
 {
+    if (twinOn()) {
+        auto d = device;
+        d.panel = cc::panelFor(device);
+        const bool dump = matchDump() != cc::DUMP_NONE;
+        auto tp = cc::makeTwinPlan(d, dump, dump, presetFirst, juce::jmin(presetCount, 32), presetBank, (int)value("detail"), timing());
+        tp.first.insert(tp.first.end(), tp.knobs.begin(), tp.knobs.end());
+        tp.first.insert(tp.first.end(), tp.last.begin(), tp.last.end());
+        return tp.first;
+    }
     if (matchOn())
         return matchPlan();
     /* (DEEP SCAN only where its knobs go by MIDI; a synth with knobs by hand records the normal tests instead) */
@@ -487,11 +498,99 @@ juce::String CopycatProcessor::match()
     return "SOUND MATCH: about " + timeText(cc::estimateSeconds(plan, t)) + ". Load INIT on the synth, turn nothing, then GO";
 }
 
+juce::String CopycatProcessor::twin()
+{
+    if (outPort.isNotEmpty() && !portOut.isOpen() && !portOut.use(outPort))
+        return "The MIDI port " + outPort + " could not be opened (in use by the DAW?)";
+    const int dump = matchDump();
+    if (dump != cc::DUMP_NONE && inPort.isEmpty() && outPort.isNotEmpty() && ccp::PortIn::available().contains(outPort))
+        setInPort(outPort);
+    const auto t = timing();
+    auto dev = device;
+    dev.panel = cc::panelFor(device);
+    auto plan = cc::makeTwinPlan(dev, dump != cc::DUMP_NONE, dump != cc::DUMP_NONE && outPort.isNotEmpty(), presetFirst, juce::jmin(presetCount, 32), presetBank,
+                                 (int)value("detail"), t);
+    if (plan.first.empty())
+        return "TWIN SCAN needs a synth with knobs by MIDI";
+    const auto route = outPort.isEmpty() ? juce::String("DAW MIDI out") : "port " + outPort;
+    session = std::make_shared<ccp::Session>(dev, plan.first, t, (int)value("detail"), sr, channel.load(), label, route, JucePlugin_VersionString);
+    session->plan.reserve(cc::Runner::kMaxSteps);
+    session->presets = true, session->match = true, session->twin = true;
+    {
+        const juce::ScopedLock sl(sysexLock);
+        sysexIn.clear();
+    }
+    runDump = dump, dumpRoute = outPort;
+    dumpsGot = 0, lastDumpStep = -1, presetProg = -1, dumpDueStep = -1, dumpAsked = 0, noDumpTold = false;
+    checkMode = false, mapMode = false, notSameAsked = false;
+    twinKnobs = std::move(plan.knobs), twinLast = std::move(plan.last);
+    twinLeft = plan.refineSeconds, twinStage = 1, twinRounds = 0;
+    twinAhead = cc::estimateSeconds(twinKnobs, t) + cc::estimateSeconds(twinLast, t) + 0.6 * twinLeft;
+    twinLine = "THE UNTOUCHED SOUND";
+    presetMode = true;
+    if (!runner.start(dev, plan.first, channel.load(), t, true)) {
+        presetMode = false;
+        session.reset();
+        return "Could not start (the audio is not running?)";
+    }
+    wasRunning = true;
+    return "TWIN SCAN: about " + timeText(cc::estimateSeconds(plan.first, t) + twinAhead) + ". Do what it asks at the start; after that it runs alone";
+}
+
+/* the plan is played to its end so far: what next? (every recording is in and analysed) */
+void CopycatProcessor::growTwin()
+{
+    auto s = session;
+    const auto t = timing();
+    const auto got = s->results();
+    std::vector<cc::Step> more;
+    if (twinStage == 1) {
+        s->oneVoice = cc::oneVoiceHelps(got);
+        if (s->oneVoice) {
+            cc::putOnOneVoice(s->dev.panel, twinKnobs);
+            cc::putOnOneVoice(s->dev.panel, twinLast);
+        }
+        const auto own = cc::ownSpread(got);
+        message = "Your synth differs from itself by " + juce::String(own.db, 1) + " dB, key after key" +
+                  (s->oneVoice ? juce::String(". Every knob is recorded on one voice") : juce::String()) + ". Now every knob";
+        more = std::move(twinKnobs);
+        twinKnobs.clear();
+        twinStage = 2, twinLine = "EVERY KNOB";
+    } else if (twinStage == 2 || twinStage == 3) {
+        twinStage = 3;
+        if (++twinRounds <= 12)
+            more = cc::refinePanel(s->dev, got, s->detail, t, twinLeft);
+        twinLeft -= cc::estimateSeconds(more, t);
+        if (!more.empty()) {
+            std::set<int> knobs;
+            for (auto &m : more)
+                knobs.insert(m.knob);
+            if (s->oneVoice)
+                cc::putOnOneVoice(s->dev.panel, more);
+            twinLine = "LOOKING CLOSER AT " + juce::String((int)knobs.size()) + (knobs.size() == 1 ? " KNOB" : " KNOBS") + " - ROUND " + juce::String(twinRounds);
+            message = "TWIN SCAN: " + juce::String((int)more.size()) + " places it could not predict yet, at " + juce::String((int)knobs.size()) + " knobs. Looking closer";
+        }
+    }
+    if (more.empty()) {
+        more = std::move(twinLast);
+        twinLast.clear();
+        twinStage = 4, twinLeft = 0.0, twinLine = "CHECK PATCHES AND REAL SOUNDS";
+        message = "TWIN SCAN: every knob is known. Now the check patches and real sounds";
+    }
+    twinAhead = cc::estimateSeconds(twinKnobs, t) + cc::estimateSeconds(twinLast, t) + (twinStage < 4 ? 0.6 * twinLeft : 0.0);
+    s->grow(more);
+    if (!runner.append(more) || twinStage == 4)
+        runner.setOpen(false);
+}
+
 void CopycatProcessor::deviceChanged()
 {
+    twinOk = !device.isDrum() && device.machines.empty() && !cc::panelFor(device).empty();
     auto p = previewPlan();
     planSteps = (int)p.size();
     planSeconds = cc::estimateSeconds(p, timing());
+    if (twinOn())   /* (and where it looks closer: how much is not known before; mostly well under the most it may take) */
+        planSeconds += 0.6 * 60.0 * ((int)value("detail") == 0 ? 6 : (int)value("detail") == 2 ? 60 : 20);
 }
 
 juce::String CopycatProcessor::start()
@@ -511,6 +610,8 @@ juce::String CopycatProcessor::start()
         startAfterMap = mapping.load();
         return startAfterMap ? m + " Then the run starts by itself." : m;
     }
+    if (twinOn())
+        return twin();
     if (plan.size() <= 1)
         return "No test can run: tell C0PYC4T at least the synth's CUTOFF (click its row, or LEARN; BY HAND is fine too)";
     if (outPort.isNotEmpty() && !portOut.isOpen() && !portOut.use(outPort))
@@ -962,8 +1063,10 @@ void CopycatProcessor::messageThreadWork()
     }
     if (!runner.isPaused())
         soundChanged = false;
+    if (auto s = session; s != nullptr && s->twin && running() && runner.hungry() && s->pending.load() == 0)
+        growTwin();
     /* the same settings gave another sound, twice: pause once and say so, instead of recording an hour of it */
-    if (auto s = session; s != nullptr && running() && !checkMode && !presetMode && !notSameAsked && s->notSame.load() >= 2) {
+    if (auto s = session; s != nullptr && running() && !checkMode && (!presetMode || s->twin) && !notSameAsked && s->notSame.load() >= 2) {
         notSameAsked = true;
         soundChanged = true;
         runner.setPaused(true);
@@ -1191,6 +1294,8 @@ void CopycatProcessor::setStateInformation(const void *data, int sizeInBytes)
         setInPort(s.getProperty("inPort", "").toString());
     }
     params.replaceState(state);
+    if (!state.getChildWithProperty("id", "twin").isValid())   /* (saved before 3.0: what was chosen stays chosen) */
+        setParam("twin", 0.0f);
     /* (replaceState leaves a parameter alone when its saved value equals its current one after rounding: every one set
      * to exactly what was saved) */
     for (auto *ap : getParameters())

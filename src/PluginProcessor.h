@@ -105,7 +105,13 @@ public:
        where the synth sends it, each patch's SysEx - to rebuild the factory sounds. first: the program number as sent
        (0 = the bank's first), bank -1: none sent (the bank chosen on the synth), dump: cc::DumpKind */
     /* SOUND MATCH: the INIT and real sounds as they are (cc::makeMatchPlan) */
-    bool matchOn() const { return value("match") > 0.5f && !device.isDrum(); }
+    bool matchOn() const { return value("match") > 0.5f && !device.isDrum() && !twinOn(); }
+    /* TWIN SCAN: everything a plugin needs, in one run that finds by itself where to look closer (cc::makeTwinPlan) */
+    bool twinPossible() const { return twinOk; }      /* (its knobs by MIDI) */
+    bool twinOn() const { return value("twin") > 0.5f && twinOk; }
+    juce::String twin();
+    juce::String twinLine;               /* (what it is doing, in words) */
+    double twinAhead = 0.0;              /* (seconds of steps not in the plan yet, about) */
     int matchDump() const;
     std::vector<cc::Step> matchPlan() const;
     juce::String match();
@@ -177,6 +183,11 @@ private:
     juce::String patchStopMsg;
     std::vector<std::pair<cc::Step, cc::Analysis>> mapResults;
     void finishMapCheck();
+    bool twinOk = false;
+    int twinStage = 0, twinRounds = 0;   /* 1 untouched sounds and voices, 2 every knob, 3 looking closer, 4 checks and sounds */
+    double twinLeft = 0.0;
+    std::vector<cc::Step> twinKnobs, twinLast;
+    void growTwin();
     /* (PRESETS) the SysEx that came in, and for which program (the MIDI thread fills it, the message thread empties it) */
     juce::CriticalSection sysexLock;
     std::vector<std::pair<int, std::vector<juce::uint8>>> sysexIn;

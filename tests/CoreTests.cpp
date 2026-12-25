@@ -7,6 +7,7 @@
 #include "SynthModel.h"
 #include <cmath>
 #include <cstdio>
+#include <map>
 
 using namespace cc;
 
@@ -103,6 +104,8 @@ static std::vector<Result> run(Model &m, const Device &d, const std::vector<Step
             const Step &s = r.plan()[(size_t)t.step];
             auto mono = monoOf(t);
             Analysis a = analyse(mono, 48000.0, t, s, r.floorDb.load());
+            if (s.panel || s.test == T_PVOICE)
+                a.print = fingerprint(t, 48000.0, a);
             if (s.test == T_FREF)
                 ref = a;
             if (s.test == T_FNOISE_REF)
@@ -751,6 +754,153 @@ int main()
         for (auto &r : rs)
             heard = heard && (r.step.note < 0 || !r.a.silent);
         check(heard, "SOUND MATCH: every note heard");
+    }
+
+    /* TWIN SCAN: the tables read, every knob's numbers in range and at rest somewhere on its way */
+    for (auto &d : devs) {
+        Panel p;
+        const auto err = parsePanel(d.panelText, p);
+        if (!err.empty())
+            std::printf("      %s\n", err.c_str());
+        check(err.empty(), ("TWIN SCAN table: " + d.name).c_str(), (double)p.knobs.size());
+        bool ok = true;
+        for (auto &k : p.knobs) {
+            for (auto &w : k.with)
+                ok = ok && w.second <= (p.state[(size_t)w.first].kind == K_CC ? 127 : 16383);
+            const int rest = p.state[(size_t)k.state].rest;
+            if (rest < k.lo || rest > k.hi)
+                std::printf("      rest outside: %s (%d)\n", k.full().c_str(), rest), ok = false;
+        }
+        check(ok, "      its values");
+        const Panel q = panelFor(d);
+        check(q.empty() == (d.isDrum() || !d.machines.empty() || d.name.find("PERFOURMER") != std::string::npos), "      a table for every synth", (double)q.knobs.size());
+        for (int det : {D_QUICK, D_NORMAL, D_FINE}) {
+            Device e = d;
+            e.panel = q;
+            const auto tp = makeTwinPlan(e, dumpForDevice(d.name) != DUMP_NONE, dumpForDevice(d.name) != DUMP_NONE, 0, 10, -1, det, tm);
+            if (!tp.first.empty())
+                std::printf("      %-34s detail %d: %4d steps, %5.1f min, refining up to %.0f min\n", d.name.c_str(), det, (int)(tp.first.size() + tp.knobs.size() + tp.last.size()),
+                            (estimateSeconds(tp.first, tm) + estimateSeconds(tp.knobs, tm) + estimateSeconds(tp.last, tm)) / 60.0, tp.refineSeconds / 60.0);
+        }
+    }
+    /* a plan that grows while it runs, on the simulated synth: does it look closer where the sound changes, stop where it
+       is predictable, and is it closer in the end than evenly spread positions? */
+    {
+        Device d = rev2;
+        const auto idx = [&](const char *name) {
+            for (size_t i = 0; i < d.panel.knobs.size(); ++i)
+                if (d.panel.knobs[i].full() == name)
+                    return (int)i;
+            return -1;
+        };
+        const int cut = idx("FILTER CUTOFF, RESONANCE 75 %"), slop = idx("OSC 1 SLOP"), dec = idx("AMP ENV DECAY"), sus = idx("AMP ENV SUSTAIN");
+        check(cut >= 0 && slop >= 0 && dec >= 0 && sus >= 0, "TWIN SCAN: the knobs of the test");
+        auto tp = makeTwinPlan(d, true, false, 0, 1, -1, D_NORMAL, tm);
+        std::vector<Step> first;
+        for (auto &s : tp.first)
+            if (s.test == T_NOISE || s.test == T_PVOICE || s.test == T_PMONO)
+                first.push_back(s), first.back().manual = false;
+        std::vector<Step> knobs;
+        for (auto &s : tp.knobs)
+            if (s.test == T_PREF || s.knob == cut || s.knob == slop || s.knob == dec || s.knob == sus)
+                knobs.push_back(s);
+        Model m;
+        m.voiceCents = {0.0, 3.0, -4.0, 6.0, -2.0, 1.0, 5.0, -5.0, 2.0, -3.0, 4.0, -1.0, 0.5, -6.0, 3.5, -2.5};
+        m.voiceCut = {0.0, 0.01, -0.012, 0.006, -0.004, 0.009, -0.008, 0.003, 0.012, -0.01, 0.002, -0.006, 0.008, -0.002, 0.005, -0.009};
+        Runner r;
+        r.prepare(48000.0, 20.0f);
+        check(r.start(d, first, 1, tm, true), "TWIN SCAN: runner starts");
+        Sink sink(m);
+        std::vector<float> buf(256);
+        Results got;
+        int blocks = 0, rounds = 0;
+        while (r.state.load() != Runner::DONE && blocks < 48000 * 60 * 60 / 256) {
+            for (auto &v : buf)
+                v = m.tick();
+            const float *ch[1] = {buf.data()};
+            sink.base = (int64_t)blocks * 256;
+            r.process(ch, 1, 256, sink);
+            ++blocks;
+            for (int k; (k = r.fetch()) >= 0; r.release(k)) {
+                auto &t = r.take(k);
+                const Step &s = r.plan()[(size_t)t.step];
+                Analysis a = analyse(monoOf(t), 48000.0, t, s, r.floorDb.load());
+                a.print = fingerprint(t, 48000.0, a);
+                got.push_back({s, a});
+            }
+            if (r.hungry()) {
+                auto more = knobs.empty() ? refinePanel(d, got, D_NORMAL, tm, 3600.0) : knobs;
+                knobs.clear();
+                if (oneVoiceHelps(got))
+                    putOnOneVoice(d.panel, more);
+                if (more.empty() || ++rounds > 12)
+                    r.setOpen(false);
+                else
+                    r.append(more);
+            }
+        }
+        check(r.state.load() == Runner::DONE && rounds >= 2, "TWIN SCAN: it grew and came to its end", rounds);
+        const auto own = ownSpread(got);
+        check(own.presses == 32 && own.db > 0.1f && own.db < 3.0f, "TWIN SCAN: own spread (dB)", own.db);
+        check(std::fabs(own.cents - 12.0f) < 2.0f, "TWIN SCAN: the voices' tuning, 12 cents apart", own.cents);
+        check(oneVoiceHelps(got), "TWIN SCAN: one voice repeats itself better, the knobs are recorded on it (dB)", ownSpread(got, T_PMONO).db);
+        std::map<int, KnobReport> rep;
+        for (auto &k : panelReport(d, got))
+            rep[k.knob] = k;
+        for (auto &k : rep)
+            std::printf("      %-32s %3d recordings, reach %5.1f dB, worst in between %4.1f dB%s\n", d.panel.knobs[(size_t)k.first].full().c_str(), k.second.points, k.second.reach,
+                        k.second.worst, k.second.dead ? "  NO EFFECT" : "");
+        check(rep[slop].dead && rep[slop].points == 5, "TWIN SCAN: a knob that does nothing is named and left alone", rep[slop].points);
+        check(!rep[cut].dead && !rep[dec].dead && rep[cut].points > 12, "TWIN SCAN: it looks closer at the resonant cutoff", rep[cut].points);
+        check(rep[sus].points < rep[cut].points, "TWIN SCAN: and less at a plain one", rep[sus].points);
+        const auto rc = runCheck(d, {got.begin(), got.end()});
+        bool named = false;
+        for (auto &l : rc)
+            named = named || l.rfind("NO EFFECT", 0) == 0;
+        check(named, "RUN CHECK names it");
+        /* the proof: positions never recorded, against what the recordings predict */
+        std::vector<Step> probe;
+        const auto &k = d.panel.knobs[(size_t)cut];
+        const int n = rep[cut].points;
+        for (int i = 0; i < 24; ++i)
+            for (auto &s : tp.knobs)
+                if (s.knob == cut) {
+                    Step q = s;
+                    q.x = ((float)i + 0.37f) / 24.0f;
+                    q.pset.back().second = k.raw(q.x);
+                    probe.push_back(q);
+                    break;
+                }
+        const size_t nProbe = probe.size();
+        for (int i = 0; i < n; ++i) {
+            Step q = probe[0];
+            q.pset.back().second = k.raw((float)i / (float)(n - 1));
+            probe.push_back(q);
+        }
+        putOnOneVoice(d.panel, probe);
+        std::map<int, Print> even, found, real;
+        size_t at = 0;
+        for (auto &x : run(m, d, probe, tm))
+            (at++ < nProbe ? real : even)[x.step.pset.back().second] = x.a.print;
+        for (auto &x : got)
+            if (x.first.knob == cut)
+                found[x.first.pset.back().second] = x.second.print;
+        const auto off = [&](const std::map<int, Print> &have) {
+            std::vector<float> v;
+            for (auto &q : real) {
+                auto hi = have.lower_bound(q.first);
+                if (hi == have.begin() || hi == have.end())
+                    continue;
+                auto lo = std::prev(hi);
+                v.push_back(printDistance(q.second, printBetween(lo->second, hi->second, (float)(q.first - lo->first) / (float)(hi->first - lo->first))));
+            }
+            std::sort(v.begin(), v.end());
+            std::printf("      %d positions between: median %.2f dB, worst %.2f dB\n", (int)v.size(), v[v.size() / 2], v.back());
+            return v[v.size() / 2];
+        };
+        std::printf("      found by itself (%d recordings), then evenly spread (the same number):\n", n);
+        const float a = off(found), b = off(even);
+        check(a < 1.0f && b < 1.5f, "TWIN SCAN: what was never recorded is predicted within a dB (median)", a);
     }
 
     std::printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);

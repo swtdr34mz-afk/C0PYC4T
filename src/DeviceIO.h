@@ -143,6 +143,13 @@ inline juce::var deviceToVar(const cc::Device &d)
         }
         o->setProperty("machines", ms);
     }
+    o->setProperty("voices", d.voices);
+    if (!d.panelText.empty()) {   /* (TWIN SCAN's table, its lines as in core/Panels.cpp) */
+        juce::Array<juce::var> ls;
+        for (auto &l : d.panelText)
+            ls.add(juce::String(l));
+        o->setProperty("panel", ls);
+    }
     if (!d.sysexInit.empty())
         o->setProperty("sysex", juce::String::toHexString(d.sysexInit.data(), (int)d.sysexInit.size()));
     return juce::var(o);
@@ -188,6 +195,17 @@ inline bool deviceFromVar(const juce::var &v, cc::Device &d)
                 }
             d.drums.push_back(dv);
         }
+    d.voices = juce::jlimit(1, 32, (int)v.getProperty("voices", 8));
+    if (auto *ls = v.getProperty("panel", {}).getArray()) {
+        for (auto &l : *ls)
+            d.panelText.push_back(l.toString().toStdString());
+        if (!cc::parsePanel(d.panelText, d.panel).empty())
+            d.panelText.clear(), d.panel = {};   /* (a line that can not be read: the knobs of its controls instead) */
+    } else if (!v.hasProperty("voices")) {
+        /* (saved before 3.0: a built-in synth's own table) */
+        d.panelText = cc::builtInPanel(d.name);
+        cc::parsePanel(d.panelText, d.panel);
+    }
     if (auto *ms = v.getProperty("machines", {}).getArray())
         for (auto &x : *ms) {
             cc::SynthMachine m;
