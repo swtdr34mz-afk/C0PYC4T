@@ -1,4 +1,6 @@
 ## Unreleased
+
+## 3.1
 - Sequential Take 5: every knob now goes all the way. The manual gives 0-127 for the shapes, resonance, LFO rates, reverb and effects, the synth itself uses 0-255: until now half of these knobs was recorded. The oscillators rest on a true saw, the waves sit where the synth has them, and the effects' MIX and TIME are no longer mixed up. If you recorded a Take 5 before, a new TWIN SCAN is worth it.
 - All 12 effect types of the Take 5 (before: 8, and an empty one).
 - MAP CHECK on the Take 5 sends every knob's highest value and reads back what arrived. If a knob does not get all the way, the recording does not start.
