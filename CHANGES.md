@@ -1,4 +1,12 @@
 ## Unreleased
+- Sequential Take 5: every knob now goes all the way. The manual gives 0-127 for the shapes, resonance, LFO rates, reverb and effects, the synth itself uses 0-255: until now half of these knobs was recorded. The oscillators rest on a true saw, the waves sit where the synth has them, and the effects' MIX and TIME are no longer mixed up. If you recorded a Take 5 before, a new TWIN SCAN is worth it.
+- All 12 effect types of the Take 5 (before: 8, and an empty one).
+- MAP CHECK on the Take 5 sends every knob's highest value and reads back what arrived. If a knob does not get all the way, the recording does not start.
+- READ BACK, on every synth that sends its data: it pauses before the long part if a knob is cut short, and says so if the synth's own sounds go further than the knob was recorded.
+- VINTAGE, SLOP and PAN SPREAD are recorded on all voices, five notes each: on one voice there is nothing to hear.
+- Fixed: the INIT's data was asked for before you had loaded the INIT. Now it is asked for after GO, and once more after its last note: if they differ, the report says so.
+- LEVEL CHECK also plays full resonance, so that nothing clips later. And if not even noise comes in, it says why: in a DAW the track must be armed or monitored.
+- Projects and device files saved with an older version get the corrected Take 5 numbers by themselves.
 
 ## 3.0
 - TWIN SCAN, the new first choice under RECORD (and a button in the expert view): one run that brings everything a plugin needs to become the synth's twin. The INIT untouched, every voice, every knob that sounds, check patches, real sounds. Help it at the start, then leave it alone.

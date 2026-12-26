@@ -63,7 +63,7 @@ inline juce::var deviceToVar(const cc::Device &d)
 {
     auto *o = new juce::DynamicObject();
     o->setProperty("format", "c0pyc4t-device");
-    o->setProperty("version", 1);
+    o->setProperty("version", 2);   /* (2: says whether its panel is the built-in one) */
     o->setProperty("name", juce::String(d.name));
     o->setProperty("notes", juce::String(d.notes));
     auto *ctl = new juce::DynamicObject();
@@ -149,6 +149,8 @@ inline juce::var deviceToVar(const cc::Device &d)
         for (auto &l : d.panelText)
             ls.add(juce::String(l));
         o->setProperty("panel", ls);
+        if (d.panelText == cc::builtInPanel(d.name))
+            o->setProperty("panelBuiltIn", true);   /* (read back: the table as it is then, a corrected one reaches old projects) */
     }
     if (!d.sysexInit.empty())
         o->setProperty("sysex", juce::String::toHexString(d.sysexInit.data(), (int)d.sysexInit.size()));
@@ -196,15 +198,16 @@ inline bool deviceFromVar(const juce::var &v, cc::Device &d)
             d.drums.push_back(dv);
         }
     d.voices = juce::jlimit(1, 32, (int)v.getProperty("voices", 8));
-    if (auto *ls = v.getProperty("panel", {}).getArray()) {
+    const auto own = cc::builtInPanel(d.name);
+    if (!own.empty() && (!v.hasProperty("voices") || (v.hasProperty("panel") && (bool)v.getProperty("panelBuiltIn", v.getProperty("version", 1).toString() == "1")))) {
+        /* (saved before 3.0, or with the built-in table of its time: the built-in table of today) */
+        d.panelText = own;
+        cc::parsePanel(d.panelText, d.panel);
+    } else if (auto *ls = v.getProperty("panel", {}).getArray()) {
         for (auto &l : *ls)
             d.panelText.push_back(l.toString().toStdString());
         if (!cc::parsePanel(d.panelText, d.panel).empty())
             d.panelText.clear(), d.panel = {};   /* (a line that can not be read: the knobs of its controls instead) */
-    } else if (!v.hasProperty("voices")) {
-        /* (saved before 3.0: a built-in synth's own table) */
-        d.panelText = cc::builtInPanel(d.name);
-        cc::parsePanel(d.panelText, d.panel);
     }
     if (auto *ms = v.getProperty("machines", {}).getArray())
         for (auto &x : *ms) {
@@ -251,6 +254,7 @@ inline bool deviceFromVar(const juce::var &v, cc::Device &d)
         if (mb.getSize() >= 3 && p[0] == 0xF0 && p[mb.getSize() - 1] == 0xF7)
             d.sysexInit.assign(p, p + mb.getSize());
     }
+    cc::mendDevice(d);
     return true;
 }
 

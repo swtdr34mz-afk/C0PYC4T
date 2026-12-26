@@ -23,7 +23,8 @@ VST3 and the app on Windows, macOS and Linux, AU on the Mac, LV2 on Linux.
    Take 5, Fourm, Prophet-5 / -10, 6, 12 and Rev2, Moog Matriarch and Sub 37, Digitone II, Hydrasynth, PolyBrute 12 and
    more, and **GENERIC CC** (the standard sound controllers: CC 74 cutoff, 71 resonance, 73 attack, 75 decay, 72
    release). NOTES tells you what to set on the synth (for the Rev2: GLOBALS > MIDI Param Rcv: NRPN).
-3. **CHECK** plays one note: the level should be between -24 and -14 dB, the pitch right.
+3. **CHECK** plays one note, a chord and full resonance: the level should be between -24 and -14 dB, the pitch right.
+   Not even noise? In a DAW the track has to be armed (or its monitoring on).
 4. **TWIN SCAN**, **START.** Load the INIT when it asks, GO, then don't touch the synth. The ZIP is made by itself at the end
    (Documents / SWTD AUDIO / C0PYC4T); **STOP** packs the steps finished so far.
 
@@ -35,7 +36,8 @@ One run that brings everything a plugin needs to become the synth's twin:
 2. **The voices**: the same key again and again. How much the synth differs from itself is the finish line: a plugin no
    further away than that can't be told from it. Then the same key on *one* voice: if the synth repeats itself better
    there, every knob is recorded on it, so the voices' differences don't end up in the knobs' curves.
-3. **Read back** (synths that send their sound by SysEx): every number changed once and looked up in the synth's own data.
+3. **Read back** (synths that send their sound by SysEx): every number sent at its highest once and looked up in the synth's own
+   data. A knob that does not get all the way pauses the run before the long part. On the Take 5 MAP CHECK does this before.
 4. **Every knob that sounds**, each set up so that it can be heard (a table per synth: `core/Panels.cpp`; without one,
    the MAP's knobs). First a few positions. Then C0PYC4T predicts the sound between two of them, records it, and goes on
    dividing only where it was wrong.

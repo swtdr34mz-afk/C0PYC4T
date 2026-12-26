@@ -11,6 +11,8 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -97,6 +99,7 @@ struct PanelState {
     int kind = K_NRPN, number = 0, rest = 0;   /* (raw, as the synth takes it) */
     std::string name;                          /* the knob it belongs to (empty: only kept at rest) */
     bool msbOnly = false;
+    int byteLo = -1, byteHi = -1;              /* where the synth's own sound data holds it (-1: not known / one byte) */
 };
 struct PanelKnob {
     std::string section, name;                 /* "FILTER", "RESONANCE, HALF OPEN" */
@@ -108,6 +111,7 @@ struct PanelKnob {
     int play = PLAY_NOTE, minDetail = 0;
     bool soft = false;                         /* (played softly: what velocity does) */
     bool keep = false;                         /* (never low in a random patch: silence) */
+    int times = 1;                             /* (more: what sets the voices apart; each position that often, on every voice) */
     bool isSwitch() const { return steps > 1; }
     int raw(float x) const;                    /* 0..1 over its way */
     std::string full() const { return section.empty() ? name : section + " " + name; }
@@ -121,6 +125,8 @@ struct Panel {
 struct Device;
 std::vector<std::string> builtInPanel(const std::string &deviceName);            /* (its lines, or none) */
 std::string parsePanel(const std::vector<std::string> &lines, Panel &p);         /* (empty: fine, else what is wrong) */
+/* the highest value each number is sent (its knobs' top): state, raw */
+std::vector<std::pair<int, int>> panelTops(const Panel &p);
 Panel panelFor(const Device &d);   /* the device's own table, else one made of the knobs it has by MIDI (none by hand) */
 
 struct Device {
@@ -136,12 +142,15 @@ struct Device {
     int voices = 8;                       /* how many notes at once (TWIN SCAN plays each voice in turn) */
     std::vector<std::string> panelText;   /* TWIN SCAN: every knob that sounds, as lines (core/Panels.cpp) ... */
     Panel panel;                          /* ... and read */
+    bool mended = false;                  /* (loaded with numbers known to be wrong by now: put right, mendDevice) */
     bool isDrum() const { return !drums.empty(); }
     int sawIndex() const;         /* the wave the filter is measured with: the one named SAW, else the first */
 };
 
 /* the built-in devices: the GM sound controllers (CC 74, 71, 73 ...) and the Prophet Rev2 */
 std::vector<Device> builtInDevices();
+/* a device saved with an older C0PYC4T (a DAW's project, a device file) whose numbers turned out wrong: put right */
+void mendDevice(Device &d);
 
 /* ------------------------------------------------------------------------------------------------- the plan --- */
 enum Group { G_WAVES, G_FILTER, G_SWEEP, G_KEYTRACK, G_FENV, G_AMP, G_LFO, G_VELO, G_DRIFT, G_DRIVE, G_DEEP, kGroups };
@@ -273,6 +282,8 @@ public:
             quietAlarm = false, clipAlarm = false;
     }
     bool isPaused() const { return paused.load(); }
+    /* the last step GO was given for (a sound loaded by hand is there only from then on) */
+    int goneStep() const { return gone.load(); }
     /* (message thread; append: false when there is no room left) */
     static constexpr size_t kMaxSteps = 6000;
     void setOpen(bool o) { open = o; }
@@ -333,6 +344,7 @@ private:
     double winSum = 0.0;
     double noiseAcc = 0.0;
     int64_t noiseN = 0;
+    std::atomic<int> gone{-1};
     std::atomic<bool> stopReq{false}, goReq{false}, skipReq{false}, paused{false}, quietAlarm{false}, clipAlarm{false};
     float stepPeak = 0.0f;
     int clipRun = 0;
@@ -425,7 +437,27 @@ std::string percent(float v);     /* "25 %" */
 
 /* MAP CHECK: before a run, is every control really reaching the synth? A rest note (clean: no noise, no wobble),
  * then each control at its two ends (around a setting where it can be heard): something must change. */
-std::vector<Step> makeMapCheckPlan(const Device &d, const Timing &t);
+/* readTops: at its end every number at once at its highest value, no note, the synth's data asked for (evaluateTops) */
+std::vector<Step> makeMapCheckPlan(const Device &d, const Timing &t, bool readTops = false);
+struct TopLine {
+    int state = 0, sent = 0, got = 0;
+    bool isSwitch = false;
+    bool fine() const { return std::abs(got - sent) <= (sent > 20 ? 2 : 0); }
+};
+/* did the highest values arrive? (data: the unpacked dump; only numbers whose place in it is known; empty: no use) */
+std::vector<TopLine> evaluateTops(const Panel &p, const std::vector<uint8_t> &data);
+/* READ BACK, on any synth: one number changed at a time, against the data at rest */
+struct BackLine {
+    int state = 0, sent = 0;
+    std::vector<std::array<int, 3>> changed;   /* byte, at rest, changed */
+    int arrived = -1;     /* (one byte, holding the number as it is sent: what is in it now; -1: can not be said) */
+    int soundsUpTo = -1;  /* (... the highest value of that byte in the synth's own sounds of this run) */
+    bool cut() const { return arrived >= 0 && arrived < sent - (sent > 20 ? 2 : 0); }   /* (it did not get as far as it was sent) */
+};
+std::vector<BackLine> readBackLines(const Panel &p, const std::vector<uint8_t> &rest, const std::map<int, std::pair<int, std::vector<uint8_t>>> &back,
+                                    const std::vector<std::vector<uint8_t>> &sounds);
+/* what is wrong with it, in words (none: fine) */
+std::vector<std::string> readBackFaults(const Panel &p, const std::vector<BackLine> &lines);
 struct MapCheckLine {
     std::string what;   /* "CUTOFF", "REST NOTE", "KICK" */
     int status = 0;     /* 0 ok, 1 no effect / a problem, 2 nothing heard */

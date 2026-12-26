@@ -12,9 +12,12 @@
  *   soft      played softly (what velocity does)
  *   min       from which DETAIL on (0 QUICK, 1 NORMAL, 2 FINE)
  *   keep      never low in a random patch (a closed filter, a level at 0: silence)
+ *   times 5   what sets the voices apart (vintage, slop, pan spread): every position that often in a row, never on one voice
  *   REST: n@v ...   where every number rests (all that are used above must be here); a plain, open INIT sound
  *   ONE VOICE: n=v ...  what makes it play every key with the same voice (unison with one voice), so that a knob's
  *             recordings do not differ by the voice that happened to play them. Tried first: used only if it helps
+ *   DATA: n=b n=b+c ...   the byte (or low + high byte) of the synth's own sound data that holds the number, as read back
+ *             from a real one: MAP CHECK then sends every knob's highest value and looks whether it arrived
  *   CC: ...         (first line) the numbers are CCs, not NRPNs */
 #include "Copycat.h"
 #include <algorithm>
@@ -39,19 +42,26 @@ void effects(Lines &v, const std::string &sec, int types, int first, int typeNo,
 
 Lines take5()
 {
-    /* LFOs reach the filter through mod slot 15 (source 91, amount 107, destination 123: 15 = cutoff), nothing by hand */
+    /* LFOs reach the filter through mod slot 15 (source 91, amount 107, destination 123: 15 = cutoff), nothing by hand.
+     * The ranges are the synth's own data's (256 factory sounds, and a read back of 26.12.2026), NOT the manual's: it says
+     * 0-127 for the shapes, resonance, LFO rates, reverb and FX, which was half of each knob. The FX's MIX is 19 and its
+     * TIME 18 (the manual has them the other way round): 19 at 0 is dry, 18 lands in the byte of the time.
+     * At rest: what the synth's own INIT holds, where it can be heard */
     Lines v{
-        "REST: 4@0 6@0 7@1 8@2 9@700 10@42 11@0 12@1 13@2 14@700 15@42 16@0 17@1 18@64 19@50 20@50 21@0 23@0 24@64 25@50 26@10 27@70 28@64",
+        "REST: 4@0 6@0 7@1 8@2 9@700 10@84 11@0 12@1 13@2 14@700 15@84 16@0 17@1 18@100 19@64 20@100 21@0 23@0 24@64 25@40 26@40 27@127 28@40",
         "REST: 29@1023 31@0 32@0 33@0 34@0 35@0 36@127 37@0 38@0 39@64 41@0 42@0 43@60 44@0 45@18 46@127 47@0 48@0 49@0 50@60 51@127 52@18",
-        "REST: 53@127 54@0 55@0 56@0 57@4 58@3 61@64 62@127 63@0 64@0 66@1 68@64 69@127 70@0 71@0 73@1 91@0 107@127 123@0 163@0",
+        "REST: 53@127 54@0 55@0 56@0 57@4 58@3 61@135 62@127 63@0 64@0 66@1 68@134 69@127 70@0 71@0 73@1 91@0 107@127 123@0 163@0",
+        "DATA: 8=0 9=2+4 10=6 13=1 14=3+5 15=7 17=46 18=48 19=47 20=49 24=56 25=57 26=58 27=59 28=60 29=27+28 31=29 32=30 33=31 34=43 35=44",
+        "DATA: 36=23 37=24 38=25 39=26 41=178 42=89 43=92 44=95 45=98 46=83 47=86 48=179 49=90 50=93 51=96 52=99 54=87 57=36 58=37",
+        "DATA: 61=63 62=65 63=67 68=64 70=68",
         "ONE VOICE: 56=1 57=0 58=0",
         "OSC 1/OCTAVE: 8 0-4 /5",
         "OSC 1/FINE: 9 0-1400 min 1",
-        "OSC 1/SHAPE: 10 0-127 notes 36,60",
+        "OSC 1/SHAPE: 10 0-254 notes 36,60",
         "OSC 1/LEVEL: 36 0-127 keep",
         "OSC 1/SUB LEVEL: 38 0-127 notes 48",
         "OSC 2/OCTAVE: 13 0-4 /5 with 36=0,37=127 min 1",
-        "OSC 2/SHAPE: 15 0-127 with 36=0,37=127",
+        "OSC 2/SHAPE: 15 0-254 with 36=0,37=127",
         "OSC 2/LEVEL: 37 0-127 with 14=707",
         "OSC 2/FINE BESIDE OSC 1: 14 650-750 with 37=127 long",
         "OSC 2/SYNC: 14 0-1400 with 6=1,36=0,37=127",
@@ -59,11 +69,11 @@ Lines take5()
         "OSC 2/FM PITCH: 14 0-1400 with 11=1,37=90 min 1",
         "NOISE/COLOUR AND LEVEL: 39 0-127 with 36=0",
         "FILTER/CUTOFF: 29 0-1023 notes 36,60 keep",
-        "FILTER/RESONANCE, HALF OPEN: 31 0-127 with 29=512 notes 36",
-        "FILTER/RESONANCE, NEARLY CLOSED: 31 0-127 with 29=300 notes 36",
-        "FILTER/CUTOFF, RESONANCE 75 %: 29 0-1023 with 31=95 notes 36",
+        "FILTER/RESONANCE, HALF OPEN: 31 0-255 with 29=512 notes 36",
+        "FILTER/RESONANCE, NEARLY CLOSED: 31 0-255 with 29=300 notes 36",
+        "FILTER/CUTOFF, RESONANCE 75 %: 29 0-1023 with 31=191 notes 36",
         "FILTER/DRIVE, OPEN: 32 0-127 notes 36",
-        "FILTER/DRIVE, HALF OPEN, RESONANCE 50 %: 32 0-127 with 29=512,31=64 notes 36",
+        "FILTER/DRIVE, HALF OPEN, RESONANCE 50 %: 32 0-127 with 29=512,31=128 notes 36",
         "FILTER/KEY AMOUNT: 33 0-127 with 29=400 notes 36,72",
         "ENV 1/AMOUNT: 46 0-254 with 29=400 notes 36",
         "ENV 1/DELAY: 41 0-127 with 29=250,46=230 long min 1",
@@ -78,22 +88,22 @@ Lines take5()
         "ENV 2/SUSTAIN: 51 0-127 with 50=40",
         "ENV 2/RELEASE: 52 0-127 tail",
         "ENV 2/VELOCITY: 54 0-1 /2 soft min 1",
-        "LFO 1/RATE: 61 0-127 with 62=200,91=3,107=220,123=15,29=512 long",
+        "LFO 1/RATE: 61 0-255 with 62=200,91=3,107=220,123=15,29=512 long",
         "LFO 1/AMOUNT: 62 127-254 with 91=3,107=220,123=15,29=512 long",
         "LFO 1/SHAPE: 63 0-4 /5 with 62=200,91=3,107=220,123=15,29=512 long",
-        "LFO 2/RATE: 68 0-127 with 69=200,91=4,107=220,123=15,29=512 long min 1",
+        "LFO 2/RATE: 68 0-255 with 69=200,91=4,107=220,123=15,29=512 long min 1",
         "LFO 2/SHAPE: 70 0-4 /5 with 69=200,91=4,107=220,123=15,29=512 long min 1",
         "OUT/OVERDRIVE: 35 0-127 notes 36",
-        "OUT/VINTAGE: 34 0-127 long min 1",
+        "OUT/VINTAGE: 34 0-127 long times 5 min 1",
         "UNISON/VOICES: 57 0-5 /6 with 56=1",
         "UNISON/DETUNE: 58 0-7 /8 with 56=1 long",
         "REVERB/MIX: 24 0-127 with 23=1 pluck",
-        "REVERB/SIZE: 25 0-127 with 23=1,24=100 pluck",
-        "REVERB/PRE-DELAY: 26 0-127 with 23=1,24=100 pluck",
-        "REVERB/DECAY: 27 0-127 with 23=1,24=100 pluck",
-        "REVERB/TONE: 28 0-127 with 23=1,24=100 pluck",
-        "FX/TYPE: 17 0-8 /9 with 16=1 pluck"};
-    effects(v, "FX", 9, 0, 17, 18, 19, 127, 20, 127, "16=1");
+        "REVERB/SIZE: 25 0-255 with 23=1,24=100 pluck",
+        "REVERB/PRE-DELAY: 26 0-255 with 23=1,24=100 pluck",
+        "REVERB/DECAY: 27 0-255 with 23=1,24=100 pluck",
+        "REVERB/TONE: 28 0-254 with 23=1,24=100 pluck",
+        "FX/TYPE: 17 1-12 /12 with 16=1 pluck"};
+    effects(v, "FX", 12, 1, 17, 19, 18, 255, 20, 255, "16=1");   /* (0 is no effect) */
     return v;
 }
 
@@ -147,7 +157,7 @@ Lines fourm()
         "POLY MOD/OSC B TO PITCH A: 69 0-254 with 66=1,72=1",
         "POLY MOD/OSC B TO CUTOFF: 69 0-254 with 66=1,76=1,27=512",
         "POLY MOD/OSC B TO PULSE WIDTH A: 69 0-254 with 66=1,74=1,9=0,11=1 min 1",
-        "OUT/VINTAGE: 57 0-127 long min 1",
+        "OUT/VINTAGE: 57 0-127 long times 5 min 1",
         "UNISON/DETUNE: 60 0-127 with 58=1 long"};
 }
 
@@ -168,7 +178,7 @@ Lines prophet12()
         "OSC 1/WAVES LEFT TO RIGHT: 4 0-127 with 3=5",
         "OSC 1/FM BY OSC 4: 7 0-255 with 3=4",
         "OSC 1/AM BY OSC 4: 8 0-255 with 3=4 min 1",
-        "OSC 1/SLOP: 9 0-127 long min 1",
+        "OSC 1/SLOP: 9 0-127 long times 5 min 1",
         "OSC 1/SUB LEVEL: 72 0-127",
         "OSC 1/LEVEL: 2 0-127 keep",
         "OSC 2/LEVEL: 20 0-127 with 19=53",
@@ -180,7 +190,7 @@ Lines prophet12()
         "CHARACTER/DECIMATE: 83 0-127",
         "CHARACTER/DRIVE: 84 0-127 notes 36",
         "OUT/DISTORTION: 101 0-127 notes 36",
-        "OUT/PAN SPREAD: 100 0-127 min 1",
+        "OUT/PAN SPREAD: 100 0-127 times 5 min 1",
         "LOW-PASS/CUTOFF: 90 0-164 notes 36,60 keep",
         "LOW-PASS/CUTOFF, 2-POLE: 90 0-164 with 93=0 notes 36 min 1",
         "LOW-PASS/RESONANCE, HALF OPEN: 91 0-127 with 90=82 notes 36",
@@ -227,9 +237,9 @@ Lines prophet6()
         "OSC 2/LEVEL: 7 0-127 with 6=133",
         "OSC 2/FINE BESIDE OSC 1: 6 60-194 with 7=127 long",
         "NOISE/LEVEL: 32 0-127 with 2=0",
-        "OUT/SLOP: 33 0-127 long min 1",
+        "OUT/SLOP: 33 0-127 long times 5 min 1",
         "OUT/DISTORTION: 64 0-127 notes 36",
-        "OUT/PAN SPREAD: 63 0-127 min 1",
+        "OUT/PAN SPREAD: 63 0-127 times 5 min 1",
         "LOW-PASS/CUTOFF: 45 0-164 notes 36,60 keep",
         "LOW-PASS/RESONANCE, HALF OPEN: 46 0-255 with 45=82 notes 36",
         "LOW-PASS/RESONANCE, NEARLY CLOSED: 46 0-255 with 45=50 notes 36",
@@ -275,7 +285,7 @@ Lines rev2()
         "OSC 1/PULSE WIDTH: 102 0-99 with 2=4 notes 36,60",
         "OSC 1/TRIANGLE, SHAPE MOD: 102 0-99 with 2=3 min 1",
         "OSC 1/SUB LEVEL: 110 0-127",
-        "OSC 1/SLOP: 12 0-127 long min 1",
+        "OSC 1/SLOP: 12 0-127 long times 5 min 1",
         "MIXER/OSC 1 TO OSC 2: 13 0-127 with 6=53",
         "OSC 2/FINE BESIDE OSC 1: 6 0-100 with 13=64 long",
         "NOISE/LEVEL: 14 0-127 with 2=0",
@@ -299,7 +309,7 @@ Lines rev2()
         "LFO 1/SHAPE: 38 0-4 /5 with 39=80,40=11,15=82 long",
         "LFO 1/AMOUNT TO CUTOFF: 39 0-127 with 40=11,15=82 long",
         "LFO 1/AMOUNT TO PITCH: 39 0-127 with 40=1 long",
-        "OUT/PAN SPREAD: 28 0-127 min 1",
+        "OUT/PAN SPREAD: 28 0-127 times 5 min 1",
         "UNISON/DETUNE: 167 0-16 with 168=1 long",
         "FX/TYPE: 154 0-13 /14 with 153=1 pluck"};
     effects(v, "FX", 13, 0, 154, 155, 156, 255, 157, 127, "153=1");
@@ -349,7 +359,7 @@ Lines prophet5()
              "POLY MOD/OSC B TO PITCH A: 60 0-120 with 61=1",
              "POLY MOD/OSC B TO CUTOFF: 60 0-120 with 63=1,73=60",
              "POLY MOD/OSC B TO PULSE WIDTH A: 60 0-120 with 62=1,15=0,20=1 min 1",
-             "OUT/VINTAGE: 85 0-127 long min 1",
+             "OUT/VINTAGE: 85 0-127 long times 5 min 1",
              "UNISON/DETUNE: 114 0-7 /8 with 112=1 long"})
         v.push_back(l);
     return v;
@@ -427,6 +437,18 @@ std::string parsePanel(const std::vector<std::string> &lines, Panel &p)
             }
             if (pass == 0)
                 continue;
+            if (head == "DATA") {
+                for (auto &w : words) {
+                    const auto q = split(w, '=');
+                    const auto b = q.size() == 2 ? split(q[1], '+') : std::vector<std::string>();
+                    const int st = q.size() == 2 && isNumber(q[0]) ? stateOf(std::stoi(q[0])) : -1;
+                    if (st < 0 || b.empty() || b.size() > 2 || !isNumber(b[0]) || !isNumber(b.back()))
+                        return "not a place in the data: " + w;
+                    p.state[(size_t)st].byteLo = std::stoi(b[0]);
+                    p.state[(size_t)st].byteHi = b.size() == 2 ? std::stoi(b[1]) : -1;
+                }
+                continue;
+            }
             if (head == "ONE VOICE") {
                 for (auto &w : words) {
                     const auto q = split(w, '=');
@@ -474,6 +496,8 @@ std::string parsePanel(const std::vector<std::string> &lines, Panel &p)
                         return "no notes: " + line;
                 } else if (w == "min" && more && isNumber(words[i + 1]))
                     k.minDetail = std::stoi(words[++i]);
+                else if (w == "times" && more && isNumber(words[i + 1]))
+                    k.times = std::clamp(std::stoi(words[++i]), 1, 16);
                 else if (w == "pluck")
                     k.play = PLAY_PLUCK;
                 else if (w == "long")

@@ -195,7 +195,7 @@ void CopycatProcessor::midiFromSynth(const juce::MidiMessage &m)
 {
     if (m.isSysEx()) {
         /* (PRESETS) a patch's data: kept for the program loaded now */
-        if (presetMode.load() && running()) {
+        if ((presetMode.load() || mapping.load()) && running()) {
             const juce::ScopedLock sl(sysexLock);
             if (sysexIn.size() < 512)
                 sysexIn.push_back({presetProg.load(), std::vector<juce::uint8>(m.getRawData(), m.getRawData() + m.getRawDataSize())});
@@ -553,6 +553,10 @@ void CopycatProcessor::growTwin()
         const auto own = cc::ownSpread(got);
         message = "Your synth differs from itself by " + juce::String(own.db, 1) + " dB, key after key" +
                   (s->oneVoice ? juce::String(". Every knob is recorded on one voice") : juce::String()) + ". Now every knob";
+        if (const auto cut = s->cutShort(); !cut.isEmpty()) {
+            runner.setPaused(true);
+            message = "PAUSED: the synth does not take the knob's full way: " + cut.joinIntoString(", ") + " arrived. STOP and show this on the Discord (GO ON records only that part)";
+        }
         more = std::move(twinKnobs);
         twinKnobs.clear();
         twinStage = 2, twinLine = "EVERY KNOB";
@@ -805,11 +809,21 @@ juce::String CopycatProcessor::mapCheck()
         return "Wait until the run is done";
     if (const auto clash = cc::mappingClash(device); !clash.empty())
         return "MAP CHECK: " + juce::String(clash) + ". One overwrites the other. LEARN the wrong one again";
-    auto plan = cc::makeMapCheckPlan(device, timing());
+    /* (a synth that sends its data, through a port: do the knobs' highest values arrive?) */
+    const int dump = cc::dumpForDevice(device.name);
+    auto plan = cc::makeMapCheckPlan(device, timing(), dump != cc::DUMP_NONE && outPort.isNotEmpty());
     if (plan.empty())
         return "MAP CHECK: nothing to check";
     if (outPort.isNotEmpty() && !portOut.isOpen() && !portOut.use(outPort))
         return "The MIDI port " + outPort + " could not be opened (in use by the DAW?)";
+    if (dump != cc::DUMP_NONE && inPort.isEmpty() && outPort.isNotEmpty() && ccp::PortIn::available().contains(outPort))
+        setInPort(outPort);
+    {
+        const juce::ScopedLock sl(sysexLock);
+        sysexIn.clear();
+    }
+    runDump = dump, dumpRoute = outPort, lastDumpStep = -1, dumpDueStep = -1, presetProg = -1;
+    mapData.clear(), mapAsked = false;
     mapResults.clear();
     checkMode = true;
     mapMode = true;
@@ -837,6 +851,24 @@ void CopycatProcessor::finishMapCheck()
     if (lines.empty())
         rep = "Nothing was measured (stopped?)\n";
     const bool stopped = (int)mapResults.size() < (int)runner.plan().size();
+    /* the highest values, in the synth's own data: a knob that gets only half its way records a plugin that is half right */
+    juce::StringArray cut;
+    if (mapAsked && !stopped) {
+        const auto tops = cc::evaluateTops(device.panel, mapData);
+        for (auto &l : tops)
+            if (!l.fine()) {
+                const auto what = juce::String(device.panel.state[(size_t)l.state].name) + ": sent " + juce::String(l.sent) + ", the synth has " + juce::String(l.got);
+                rep << "CHECK  " << what << (l.isSwitch ? ". An older firmware on the synth?" : ". It does not get all the way") << "\n";
+                ++bad;
+                if (!l.isSwitch)
+                    cut.add(what);
+            }
+        if (tops.empty()) {
+            rep << "CHECK  HIGHEST VALUES: the synth did not send its data. MIDI IN: the synth (not also open in the DAW); on the synth SysEx to USB\n";
+            ++bad;
+        } else if (cut.isEmpty())
+            rep << "OK    HIGHEST VALUES: " << juce::String((int)tops.size()) << " numbers read back, every knob gets all the way\n";
+    }
     mapReport = (bad == 0 && !stopped ? juce::String("All good: every control reaches the synth. START away.\n\n")
                                      : juce::String(bad) + " to look at" + (stopped ? " (stopped early)" : "") + ":\n\n") +
                 rep;
@@ -845,7 +877,14 @@ void CopycatProcessor::finishMapCheck()
     message = bad == 0 && !stopped ? "MAP CHECK: all good" : "MAP CHECK: " + juce::String(bad) + " to look at";
     /* (checked once per device, port and channel; with something to look at, the next START runs anyway: the user's call) */
     if (!stopped)
-        mapOk = mapSignature();
+        mapOk = cut.isEmpty() ? mapSignature() : juce::String();
+    if (!cut.isEmpty()) {
+        /* (no "START again records anyway" here: it would record half of the knob) */
+        startAfterMap = false;
+        message = "NOT STARTED: " + cut[0] + (cut.size() > 1 ? " (and " + juce::String(cut.size() - 1) + " more)" : juce::String()) +
+                  ". The synth does not take the knob's full way. Please show the MAP CHECK report on the Discord";
+        return;
+    }
     if (startAfterMap) {
         startAfterMap = false;
         if (bad == 0 && !stopped)
@@ -898,6 +937,15 @@ juce::String CopycatProcessor::levelCheck()
             ch.sets.push_back({cc::R_CUTOFF, 1.0f});
         ch.name = "LEVEL CHECK CHORD";
         plan.push_back(ch);
+        if (device.ctl[cc::R_RESO].sendable() && device.ctl[cc::R_CUTOFF].sendable()) {
+            /* and the resonance all the way up while the filter opens: some filters whistle louder than any chord */
+            cc::Step rs = s;
+            rs.note = 36, rs.holdS = 2.5f, rs.velocity = 100;
+            rs.sets.push_back({cc::R_RESO, 1.0f});
+            rs.sweepRole = cc::R_CUTOFF, rs.sweepFrom = 0.15f, rs.sweepTo = 1.0f;
+            rs.name = "LEVEL CHECK RESONANCE";
+            plan.push_back(rs);
+        }
     }
     if (!runner.start(device, plan, channel.load(), timing())) {
         checking = false;
@@ -918,10 +966,13 @@ juce::String CopycatProcessor::takeMessage()
 void CopycatProcessor::messageThreadWork()
 {
     /* (PRESETS) each program's first step: ask the synth for the patch's SysEx; what came in goes to the package */
-    if (presetMode.load()) {
+    const bool mapRun = checkMode && mapMode;
+    if (presetMode.load() || mapRun) {
         const int si = runner.stepIndex.load();
         const auto &pl = runner.plan();
-        if (running() && !waiting() && si >= 0 && si < (int)pl.size() && si != lastDumpStep && pl[(size_t)si].firstOfPreset) {
+        /* (a sound loaded by hand is there after GO, not before: until 3.0 the INIT's data was the sound before it) */
+        if (running() && !waiting() && si >= 0 && si < (int)pl.size() && si != lastDumpStep && pl[(size_t)si].firstOfPreset &&
+            (!pl[(size_t)si].manual || runner.goneStep() == si)) {
             /* (half a second after the program change / the GO: the patch is loaded, and the request does not overtake it) */
             const auto now = juce::Time::getMillisecondCounter();
             if (dumpDueStep != si)
@@ -931,7 +982,7 @@ void CopycatProcessor::messageThreadWork()
                 presetProg = pl[(size_t)si].program;
                 if (runDump != cc::DUMP_NONE && dumpRoute.isNotEmpty()) {
                     /* two sounds asked for and nothing came back: say so now, not after the run */
-                    if (session != nullptr && session->match && dumpAsked >= 2 && dumpsGot == 0 && !noDumpTold) {
+                    if (!mapRun && session != nullptr && session->match && dumpAsked >= 2 && dumpsGot == 0 && !noDumpTold) {
                         noDumpTold = true;
                         runner.setPaused(true);
                         message = "PAUSED: the synth does not send its sounds' data. Set MIDI IN to the synth, and SysEx to USB on the synth. Then STOP and START again (GO ON records without it)";
@@ -939,6 +990,7 @@ void CopycatProcessor::messageThreadWork()
                     const auto rq = cc::dumpRequest(runDump, presetBank, pl[(size_t)si].program, presetHex.toStdString());
                     portOut.sendSysex(std::vector<juce::uint8>(rq.begin(), rq.end()));
                     ++dumpAsked;
+                    mapAsked = mapAsked || mapRun;
                 }
             }
         }
@@ -947,7 +999,11 @@ void CopycatProcessor::messageThreadWork()
             const juce::ScopedLock sl(sysexLock);
             got.swap(sysexIn);
         }
-        if (auto s = session)
+        if (mapRun) {
+            for (auto &g : got)
+                if (g.first == -3)
+                    mapData = cc::unpackDump(g.second);
+        } else if (auto s = session)
             for (auto &g : got) {
                 s->addDump(g.first, std::move(g.second));
                 dumpsGot++;
@@ -984,17 +1040,32 @@ void CopycatProcessor::messageThreadWork()
             }
             auto a = cc::analyse(cc::monoOf(meta), sr, meta, st, -90.0f);
             const int pk = (int)std::lround(a.peakDb);
+            const bool more = meta.step + 1 < (int)runner.plan().size();
+            if (st.sweepRole >= 0) {   /* (the last one: full resonance) */
+                if (a.peakDb > -6.0f && !checkResult.contains("too hot") && !checkResult.contains("too loud"))
+                    checkResult = "LEVEL CHECK: FULL RESONANCE REACHES " + juce::String(pk) + " dB - too hot. Turn the input gain down about " +
+                                  juce::String(juce::jmax(3, pk + 9)) + " dB (it must stay under -6 dB), then LEVEL CHECK again";
+                else if (!a.silent && a.peakDb <= -6.0f)
+                    checkResult << ". Full resonance: " << pk << " dB - fine";
+                message = checkResult;
+                checking = false;
+                continue;
+            }
             if (!st.chord.empty()) {   /* (the chord, after the note: its headroom) */
                 if (a.peakDb > -6.0f)   /* (not GOOD: a chord needs room, drive and resonance add more) */
                     checkResult = "LEVEL CHECK: A CHORD REACHES " + juce::String(pk) + " dB - too hot. Turn the input gain down about " +
                                   juce::String(juce::jmax(3, pk + 9)) + " dB (a chord must stay under -6 dB), then LEVEL CHECK again";
                 else if (!a.silent)
                     checkResult << ". A chord: " << pk << " dB - fine";
-                message = checkResult;
-                checking = false;
+                message = more && !a.silent ? juce::String("LEVEL CHECK: full resonance...") : checkResult;
+                checking = more;
                 continue;
             }
-            if (a.silent)
+            if (a.silent && checkFloor < -110.0f)
+                /* (not even a hiss: nothing is connected to this input at all) */
+                checkResult = isStandalone() ? "LEVEL CHECK: NO INPUT AT ALL, not even noise. Pick your interface and the synth's input in the AUDIO settings"
+                                             : "LEVEL CHECK: NO INPUT AT ALL, not even noise: the DAW does not let the input through. Arm this track (R) or switch its monitoring on, with the synth's input chosen";
+            else if (a.silent)
                 checkResult = "LEVEL CHECK: nothing heard. Is the synth's audio on this track's input, and its MIDI on channel " + juce::String(channel.load()) +
                               (outPort.isEmpty() ? " (through the DAW's MIDI out)?" : " (" + outPort + ")?");
             else if (a.peakDb > -1.0f)
@@ -1025,12 +1096,12 @@ void CopycatProcessor::messageThreadWork()
                 if (pc.status == 1)
                     checkResult << ". Not a plain patch: " << juce::String(pc.why) << " - load an init patch (no LFO or mod on the pitch)";
             }
-            if (meta.step + 1 < (int)runner.plan().size() && !a.silent) {   /* (a chord still to come) */
+            if (more && !a.silent) {   /* (a chord still to come) */
                 message = "LEVEL CHECK: a chord...";
                 continue;
             }
             message = checkResult;
-            checking = false;
+            checking = more;
             continue;
         }
         auto s = session;
@@ -1274,9 +1345,14 @@ void CopycatProcessor::setStateInformation(const void *data, int sizeInBytes)
         label = s.getProperty("label", label).toString();
         channel = juce::jlimit(1, 16, (int)s.getProperty("channel", 1));
         cc::Device d;
-        if (ccp::deviceFromVar(juce::JSON::parse(s.getProperty("device", "").toString()), d))
+        if (ccp::deviceFromVar(juce::JSON::parse(s.getProperty("device", "").toString()), d)) {
             device = d;
+            if (d.mended)
+                message = juce::String(d.name) + ": saved with an older C0PYC4T, its numbers are corrected (some knobs went only half their way)";
+        }
         loadedJson = s.getProperty("loaded", loadedJson).toString();
+        if (cc::Device was; ccp::deviceFromVar(juce::JSON::parse(loadedJson), was))   /* (written as today: else an old project looks edited) */
+            loadedJson = juce::JSON::toString(ccp::deviceToVar(was), true);
         current = juce::jlimit(0, juce::jmax(0, (int)devices.size() - 1), (int)s.getProperty("program", current));
         lastZip = juce::File(s.getProperty("lastZip", "").toString());
         expertView = (bool)s.getProperty("expertView", false);

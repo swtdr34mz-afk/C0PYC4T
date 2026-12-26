@@ -106,7 +106,7 @@ static int selftest()
         Rig rig(p);
         /* LEVEL CHECK: one note, a good level */
         check(p.levelCheck().startsWith("LEVEL CHECK"), "level check starts");
-        for (int i = 0; i < 48000 * 10 / 256 && (p.running() || p.checking.load()); ++i) {   /* (a second of noise floor first, then the note, then a chord) */
+        for (int i = 0; i < 48000 * 20 / 256 && (p.running() || p.checking.load()); ++i) {   /* (a second of noise floor first, then the note, a chord, full resonance) */
             rig.block();
             if (i % 8 == 0)
                 p.messageThreadWork();
@@ -184,6 +184,24 @@ static int selftest()
             g->setValueNotifyingHost(0.71f);
             q.setStateInformation(m1.getData(), (int)m1.getSize());
             check(std::fabs(g->getValue() - 1.0f) < 0.01f, "state: an on / off parameter restored exactly");
+        }
+        {
+            /* a project saved with 3.0: its Take 5 went half the way, and DRIVE was learned on OVERDRIVE */
+            cc::Device t5;
+            for (auto &x : cc::builtInDevices())
+                if (x.name == "SEQUENTIAL TAKE 5")
+                    t5 = x;
+            auto v = ccp::deviceToVar(t5);
+            v.getDynamicObject()->setProperty("version", 1);
+            v.getDynamicObject()->removeProperty("panelBuiltIn");
+            v.getDynamicObject()->setProperty("panel", juce::Array<juce::var>{"REST: 31@0", "FILTER/RESONANCE: 31 0-127"});
+            v["controls"]["resonance"].getDynamicObject()->setProperty("hi", 127);
+            v["controls"]["drive"].getDynamicObject()->setProperty("number", 35);
+            cc::Device got;
+            check(ccp::deviceFromVar(v, got) && got.mended && got.ctl[cc::R_RESO].hi == 255 && got.ctl[cc::R_DRIVE].number == 32 && got.panelText == t5.panelText,
+                  "an old project's Take 5 comes back with today's numbers");
+            t5.panelText = {"REST: 31@0", "FILTER/RESONANCE: 31 0-200"};
+            check(ccp::deviceFromVar(ccp::deviceToVar(t5), got) && got.panelText == t5.panelText, "a table of one's own stays");
         }
     }
     {

@@ -69,25 +69,35 @@ cc::Results Session::results() const
 
 void Session::readBack()
 {
-    /* the sound's data with one number changed, against the data at rest: which bytes are that number's */
-    std::map<int, std::vector<juce::uint8>> last;
-    for (auto &d : dumps)
-        if (d.first >= 1000)
-            last[d.first - 1000] = d.second;
-    const auto rest = last.count(0) ? cc::unpackDump(last[0]) : std::vector<uint8_t>();
-    if (rest.empty())
-        return;
-    for (auto &d : last) {
-        const auto now = d.first > 0 ? cc::unpackDump(d.second) : std::vector<uint8_t>();
-        if (now.size() != rest.size())
-            continue;
-        Back b;
-        b.state = d.first - 1;
-        for (size_t i = 0; i < now.size() && b.changed.size() < 16; ++i)
-            if (now[i] != rest[i])
-                b.changed.push_back({(int)i, rest[i], now[i]});
-        backs.push_back(b);
+    /* the sound's data with one number changed, against the data at rest: which bytes are that number's, and did it arrive */
+    std::vector<uint8_t> rest;
+    std::map<int, std::pair<int, std::vector<uint8_t>>> back;
+    std::vector<std::vector<uint8_t>> sounds;
+    for (auto &d : dumps) {
+        const auto data = cc::unpackDump(d.second);
+        if (d.first == 1000)
+            rest = data;
+        else if (d.first > 1000)
+            back[d.first - 1001].second = data;
+        else if (d.first >= 0)
+            sounds.push_back(data);
     }
+    for (auto &s : plan)
+        if (s.test == cc::T_PREAD && !s.pset.empty())
+            if (auto it = back.find(s.pset.back().first); it != back.end())
+                it->second.first = s.pset.back().second;
+    backs = cc::readBackLines(dev.panel, rest, back, sounds);
+}
+
+juce::StringArray Session::cutShort()
+{
+    const juce::ScopedLock sl(lock);
+    readBack();
+    juce::StringArray v;
+    for (auto &b : backs)
+        if (b.cut())
+            v.add(juce::String(dev.panel.state[(size_t)b.state].name) + " " + juce::String(b.arrived) + " of " + juce::String(b.sent));
+    return v;
 }
 
 void Session::add(const cc::Take &meta, std::vector<float> l, std::vector<float> r)
@@ -463,9 +473,16 @@ juce::var Session::toJson() const
             for (auto &c : b.changed)
                 cs.add(juce::Array<juce::var>{c[0], c[1], c[2]});
             x->setProperty("bytes", cs);   /* (byte, at rest, changed) */
+            x->setProperty("sent", b.sent);
+            if (b.arrived >= 0)
+                x->setProperty("arrived", b.arrived);
+            if (b.soundsUpTo >= 0)
+                x->setProperty("soundsUpTo", b.soundsUpTo);
             bs.add(juce::var(x));
         }
         tw->setProperty("readBack", bs);
+        if (initSame >= 0)
+            tw->setProperty("initSame", initSame == 1);
         o->setProperty("twin", juce::var(tw));
     }
     {
@@ -787,7 +804,7 @@ juce::File Session::pack()
             for (auto &d : dumps)
                 per[d.first].append(d.second.data(), d.second.size());
             for (auto &p : per)
-                dir.getChildFile((p.first == 1000 ? juce::String("panel at rest") : p.first > 1000 ? "panel " + juce::String(dev.panel.state[(size_t)(p.first - 1001)].number).paddedLeft('0', 4) : p.first < 0 ? juce::String(match ? "init" : "unknown") : "program " + juce::String(p.first).paddedLeft('0', 3)) + ".syx").replaceWithData(p.second.getData(), p.second.getSize());
+                dir.getChildFile((p.first == 1000 ? juce::String("panel at rest") : p.first > 1000 ? "panel " + juce::String(dev.panel.state[(size_t)(p.first - 1001)].number).paddedLeft('0', 4) : p.first == -2 ? juce::String("init after its notes") : p.first < 0 ? juce::String(match ? "init" : "unknown") : "program " + juce::String(p.first).paddedLeft('0', 3)) + ".syx").replaceWithData(p.second.getData(), p.second.getSize());
         }
     }
     if (!presets || match) {
@@ -799,12 +816,22 @@ juce::File Session::pack()
         checks = cc::runCheck(dev, got);
         if (twin) {
             readBack();
-            juce::StringArray no;
-            for (auto &b : backs)
-                if (b.changed.empty())
-                    no.add(juce::String(dev.panel.state[(size_t)b.state].name));
-            if (!no.isEmpty())
-                checks.push_back(("NOT TAKEN: " + no.joinIntoString(", ") + ". The synth's own data did not change when C0PYC4T sent " + (no.size() > 1 ? "these" : "this")).toStdString());
+            for (auto &f : cc::readBackFaults(dev.panel, backs))
+                checks.push_back(f);
+        }
+        /* the INIT's data, asked for before its first note and after its last */
+        std::vector<uint8_t> before, after;
+        for (auto &d : dumps)
+            if (d.first == -1 || d.first == -2)
+                (d.first == -1 ? before : after) = cc::unpackDump(d.second);
+        if (!before.empty() && before.size() == after.size()) {
+            int n = 0;
+            for (size_t i = 0; i < before.size(); ++i)
+                n += before[i] != after[i] ? 1 : 0;
+            initSame = n == 0 ? 1 : 0;
+            if (n > 0)
+                checks.push_back("INIT CHANGED: the synth's data is not the same before and after the INIT's notes (" + std::to_string(n) +
+                                 (n == 1 ? " value" : " values") + "). Was a knob touched, or INIT loaded after GO?");
         }
     }
     if (jobText.isNotEmpty())
