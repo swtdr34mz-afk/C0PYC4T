@@ -20,6 +20,16 @@ int PanelKnob::raw(float x) const
 }
 
 /* ------------------------------------------------------------------------------------------- the panel --- */
+std::vector<std::pair<int, int>> panelTops(const Panel &p)
+{
+    std::map<int, int> m;
+    for (auto &k : p.knobs) {
+        auto it = m.insert({k.state, k.hi}).first;
+        it->second = std::max(it->second, k.raw(1.0f));
+    }
+    return {m.begin(), m.end()};
+}
+
 Panel panelFor(const Device &d)
 {
     if (!d.panel.empty() || d.isDrum() || !d.machines.empty())
@@ -321,7 +331,7 @@ TwinPlan makeTwinPlan(const Device &d, bool byProgram, bool readBack, int firstP
         std::vector<Step> v;
         for (auto &s : match) {
             const bool isInit = s.name.compare(0, 4, "INIT") == 0;
-            if (isInit == init && s.test != T_PVOICE)
+            if (isInit == init && s.test != T_PVOICE && s.test != T_PREAD)
                 v.push_back(s);
         }
         return v;
@@ -331,7 +341,7 @@ TwinPlan makeTwinPlan(const Device &d, bool byProgram, bool readBack, int firstP
     for (auto &s : sounds(true))
         out.first.push_back(s);
     for (auto &s : match)
-        if (s.test == T_PVOICE)
+        if (s.test == T_PVOICE || s.test == T_PREAD)
             out.first.push_back(s);
 
     if (!p.oneVoice.empty() && d.voices > 1)
@@ -357,13 +367,17 @@ TwinPlan makeTwinPlan(const Device &d, bool byProgram, bool readBack, int firstP
         };
         back("READ BACK: AT REST", -1, 0);
         std::vector<char> seen(p.state.size(), 0);
+        const auto tops = panelTops(p);
         for (auto &k : p.knobs) {
             if (seen[(size_t)k.state])
                 continue;
             seen[(size_t)k.state] = 1;
-            const auto &st = p.state[(size_t)k.state];
-            const int a = k.raw(0.0f), b = k.raw(1.0f);
-            back("READ BACK: " + k.full(), k.state, std::abs(a - st.rest) > std::abs(b - st.rest) ? a : b);
+            /* (its highest value: does it get there? A knob that rests at its top: its lowest) */
+            int top = k.hi;
+            for (auto &q : tops)
+                if (q.first == k.state)
+                    top = q.second;
+            back("READ BACK: " + k.full(), k.state, top != p.state[(size_t)k.state].rest ? top : k.raw(0.0f));
         }
     }
 
@@ -382,7 +396,12 @@ TwinPlan makeTwinPlan(const Device &d, bool byProgram, bool readBack, int firstP
         const int n = k.isSwitch() ? k.steps : std::min(5, k.hi - k.lo + 1);
         for (int note : k.notes)
             for (int i = 0; i < n; ++i)
-                add(out.knobs, knobStep(p, ki, note, (float)i / (float)(n - 1), t));
+                for (int q = 0; q < k.times; ++q) {
+                    auto s = knobStep(p, ki, note, (float)i / (float)(n - 1), t);
+                    if (k.times > 1)
+                        s.name += "  " + std::to_string(q + 1) + " / " + std::to_string(k.times);
+                    add(out.knobs, std::move(s));
+                }
     }
     out.refineSeconds = 60.0 * picked(detail, 6, 20, 60);
 
@@ -457,7 +476,7 @@ void putOnOneVoice(const Panel &p, std::vector<Step> &v)
         if (!s.panel || s.note < 0)
             continue;
         /* (not where the step is about unison itself) */
-        bool own = false;
+        bool own = s.knob >= 0 && s.knob < (int)p.knobs.size() && p.knobs[(size_t)s.knob].times > 1;   /* (or about how the voices differ) */
         for (auto &q : s.pset)
             for (auto &o : p.oneVoice)
                 own = own || q.first == o.first;
@@ -522,7 +541,7 @@ std::vector<Step> refinePanel(const Device &d, const Results &r, int detail, con
     std::vector<Want> want;
     for (auto &c : curvesOf(d, r)) {
         const auto &k = d.panel.knobs[(size_t)c.knob];
-        if (k.isSwitch() || c.pts.size() < 3)
+        if (k.isSwitch() || k.times > 1 || c.pts.size() < 3)
             continue;
         const int closest = std::max(1, (k.hi - k.lo) / picked(detail, 32, 64, 128));
         for (size_t i = 0; i + 1 < c.pts.size(); ++i) {
@@ -564,6 +583,27 @@ std::vector<KnobReport> panelReport(const Device &d, const Results &r)
             for (size_t q = i + 1; q < c.pts.size(); ++q)
                 k.reach = std::max(k.reach, printDistance(*c.pts[i].second, *c.pts[q].second));
         }
+    }
+    /* what sets the voices apart is not heard in one note: how much further apart are the notes of one position? */
+    std::map<int, std::map<int, std::vector<const Print *>>> sets;
+    for (auto &x : r)
+        if (x.first.test == T_PKNOB && m.count(x.first.knob) && d.panel.knobs[(size_t)x.first.knob].times > 1 && x.second.valid && !x.second.print.empty() && !x.first.pset.empty())
+            sets[x.first.knob][x.first.pset.back().second].push_back(&x.second.print);
+    for (auto &q : sets) {
+        float least = 1.0e9f, most = 0.0f;
+        int n = 0;
+        for (auto &at : q.second) {
+            float sum = 0.0f;
+            int pairs = 0;
+            for (size_t i = 0; i < at.second.size(); ++i)
+                for (size_t k = i + 1; k < at.second.size(); ++k)
+                    sum += printDistance(*at.second[i], *at.second[k]), ++pairs;
+            n += (int)at.second.size();
+            if (pairs > 0)
+                least = std::min(least, sum / (float)pairs), most = std::max(most, sum / (float)pairs);
+        }
+        auto &k = m[q.first];
+        k.points = n, k.worst = 0.0f, k.reach = std::max(0.0f, most - least);
     }
     std::vector<KnobReport> v;
     for (auto &q : m) {

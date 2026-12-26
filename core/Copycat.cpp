@@ -151,10 +151,11 @@ std::vector<Device> builtInDevices()
         d.name = "SEQUENTIAL TAKE 5";
         d.notes = "On the Take 5: Settings > MIDI Param Rcv: NRPN, and its MIDI channel. Start from the INIT program (noise at 0). "
                   "LFO 1's destination: osc fine (hold LFO 1 dest, move an osc's fine knob).";
-        d.waves = {{"SINE", 0}, {"SAW", 42}, {"SQUARE", 85}, {"PULSE", 110}};
-        d.ctl[R_WAVE] = nrpn(10, 127, 1.0f);
+        /* (0-254 / 255 in the synth's own data, not 0-127 as in its manual; its INIT is a saw at 84, a third of the way) */
+        d.waves = {{"SINE", 0}, {"SAW", 84}, {"SQUARE", 169}, {"PULSE", 220}};
+        d.ctl[R_WAVE] = nrpn(10, 254, 1.0f);
         d.ctl[R_CUTOFF] = nrpn(29, 1023, 1.0f);
-        d.ctl[R_RESO] = nrpn(31, 127, 0.0f);
+        d.ctl[R_RESO] = nrpn(31, 255, 0.0f);
         d.ctl[R_KEYTRACK] = nrpn(33, 127, 0.0f);
         d.ctl[R_DRIVE] = nrpn(32, 127, 0.0f);
         d.ctl[R_FENV_AMT] = nrpn(46, 254, 0.5f, true);
@@ -166,7 +167,7 @@ std::vector<Device> builtInDevices()
         d.ctl[R_AMP_D] = nrpn(50, 127, 0.5f);
         d.ctl[R_AMP_S] = nrpn(51, 127, 1.0f);
         d.ctl[R_AMP_R] = nrpn(52, 127, 0.1f);
-        d.ctl[R_LFO_RATE] = nrpn(61, 127, 0.0f);
+        d.ctl[R_LFO_RATE] = nrpn(61, 255, 0.0f);
         d.ctl[R_LFO_AMT] = nrpn(62, 255, 0.0f);
         d.ctl[R_LFO_AMT].lo = 127; // 127 = none, the test turns it up from there
         d.fixed = {{K_NRPN, 36, 127, "OSC 1 LEVEL: FULL"}, {K_NRPN, 37, 0, "OSC 2: OFF"},          {K_NRPN, 38, 0, "SUB: OFF"},
@@ -1801,6 +1802,7 @@ bool Runner::start(const Device &d, std::vector<Step> plan, int ch, const Timing
     tim = t;
     channel = std::clamp(ch, 1, 16);
     lastRaw.fill(-1);
+    gone = -1;
     for (auto &s : slotState)
         s = 0;
     stopReq = false;
@@ -2058,6 +2060,7 @@ void Runner::process(const float *const *in, int nch, int n, MidiSink &out)
             break;
         case P_WAITGO:
             if (goReq.exchange(false)) {
+                gone = cur;
                 state = RUNNING;
                 phase = P_WAITSLOT;
             }
@@ -3028,7 +3031,93 @@ const char *curveUnit(int test)
 }
 
 /* ================================================================================== MAP CHECK === */
-std::vector<Step> makeMapCheckPlan(const Device &d, const Timing &t)
+void mendDevice(Device &d)
+{
+    if (d.name != "SEQUENTIAL TAKE 5")
+        return;
+    /* (up to 3.0: half of the shape, the resonance and the LFO's rate; OVERDRIVE, 35, learned as DRIVE, 32) */
+    auto &w = d.ctl[R_WAVE];
+    const auto widen = [&](int role, int number, int top) {
+        auto &c = d.ctl[(size_t)role];
+        if (c.kind == K_NRPN && c.number == number && !c.msbOnly && c.hi == 127)
+            c.hi = top, d.mended = true;
+    };
+    if (!w.used() || (w.kind == K_NRPN && w.number == 10 && w.hi == 127))
+        for (auto &b : builtInDevices())
+            if (b.name == d.name)
+                w = b.ctl[R_WAVE], d.waves = b.waves, d.mended = true;
+    widen(R_RESO, 31, 255);
+    widen(R_LFO_RATE, 61, 255);
+    auto &dr = d.ctl[R_DRIVE];
+    if (dr.kind == K_NRPN && dr.number == 35)
+        dr.number = 32, d.mended = true;
+}
+
+std::vector<TopLine> evaluateTops(const Panel &p, const std::vector<uint8_t> &data)
+{
+    std::vector<TopLine> v;
+    for (auto &top : panelTops(p)) {
+        const auto &st = p.state[(size_t)top.first];
+        if (st.byteLo < 0 || std::max(st.byteLo, st.byteHi) >= (int)data.size())
+            continue;
+        TopLine l;
+        l.state = top.first, l.sent = top.second;
+        l.got = data[(size_t)st.byteLo] + (st.byteHi >= 0 ? 256 * data[(size_t)st.byteHi] : 0);
+        for (auto &k : p.knobs)
+            l.isSwitch = l.isSwitch || (k.state == top.first && k.isSwitch());
+        v.push_back(l);
+    }
+    return v;
+}
+
+std::vector<BackLine> readBackLines(const Panel &p, const std::vector<uint8_t> &rest, const std::map<int, std::pair<int, std::vector<uint8_t>>> &back,
+                                    const std::vector<std::vector<uint8_t>> &sounds)
+{
+    std::vector<BackLine> v;
+    for (auto &q : back) {
+        const auto &now = q.second.second;
+        if (q.first < 0 || q.first >= (int)p.state.size() || rest.empty() || now.size() != rest.size())
+            continue;
+        BackLine b;
+        b.state = q.first, b.sent = q.second.first;
+        for (size_t i = 0; i < now.size() && b.changed.size() < 16; ++i)
+            if (now[i] != rest[i])
+                b.changed.push_back({(int)i, rest[i], now[i]});
+        /* (the byte holds the number itself: at rest it is what it was set to) */
+        if (b.changed.size() == 1 && b.sent < 256 && b.changed[0][1] == p.state[(size_t)b.state].rest) {
+            b.arrived = b.changed[0][2];
+            for (auto &s : sounds)
+                if (s.size() == rest.size())
+                    b.soundsUpTo = std::max(b.soundsUpTo, (int)s[(size_t)b.changed[0][0]]);
+        }
+        v.push_back(b);
+    }
+    return v;
+}
+
+std::vector<std::string> readBackFaults(const Panel &p, const std::vector<BackLine> &lines)
+{
+    std::vector<std::string> v;
+    std::string none;
+    int n = 0;
+    const auto tops = panelTops(p);
+    for (auto &b : lines) {
+        const auto &name = p.state[(size_t)b.state].name;
+        if (b.changed.empty())
+            none += (n++ ? ", " : "") + name;
+        if (b.cut())
+            v.push_back("NOT ALL THE WAY: " + name + " was sent " + std::to_string(b.sent) + ", the synth's own data says " + std::to_string(b.arrived));
+        for (auto &t : tops)
+            if (t.first == b.state && b.arrived == b.sent && b.soundsUpTo > t.second)
+                v.push_back("ONLY A PART OF THE KNOB: " + name + " was recorded up to " + std::to_string(t.second) + ", the synth's own sounds go up to " +
+                            std::to_string(b.soundsUpTo));
+    }
+    if (n > 0)
+        v.push_back("NOT TAKEN: " + none + ". The synth's own data did not change when C0PYC4T sent " + (n > 1 ? "these" : "this"));
+    return v;
+}
+
+std::vector<Step> makeMapCheckPlan(const Device &d, const Timing &t, bool readTops)
 {
     std::vector<Step> plan;
     auto note = [&](int nt, float hold) {
@@ -3102,6 +3191,24 @@ std::vector<Step> makeMapCheckPlan(const Device &d, const Timing &t)
             plan.push_back(s);
         }
     }
+    bool known = false;
+    for (auto &st : d.panel.state)
+        known = known || st.byteLo >= 0;
+    if (readTops && known)
+        for (int k = 0; k < 2; ++k) {   /* (all of it at the top, no note; then all of it back at rest) */
+            Step s;
+            s.test = T_PREAD, s.group = -1, s.panel = true, s.note = -1;
+            s.name = k == 0 ? "HIGHEST VALUES" : "BACK TO REST";
+            s.x = s.y = -5.0f - (float)k;
+            if (k == 0) {
+                s.pset = panelTops(d.panel);
+                s.firstOfPreset = true, s.program = -3;
+                s.settleS = 1.2f, s.holdS = 2.4f;   /* (asked for after half a second; the data takes up to 1.5 s on a 5-pin cable) */
+            } else
+                s.holdS = 0.1f;
+            s.tailS = 0.0f;
+            plan.push_back(s);
+        }
     return plan;
 }
 
@@ -3452,7 +3559,8 @@ std::vector<Step> makeMatchPlan(const Device &d, bool byProgram, int first, int 
         q.test = T_NOISE, q.group = -1, q.keepPatch = true, q.note = -1;
         q.name = label + " LOADED";
         q.program = program, q.bank = bank;
-        q.settleS = 1.0f, q.holdS = 1.0f, q.tailS = 0.0f;
+        /* (loaded by hand: its data can be asked for only after GO, and takes up to 1.5 s) */
+        q.settleS = 1.0f, q.holdS = byProgram && !prompt.empty() ? 2.4f : 1.0f, q.tailS = 0.0f;
         q.firstOfPreset = true;
         q.x = (float)program;
         if (!prompt.empty())
@@ -3489,6 +3597,13 @@ std::vector<Step> makeMatchPlan(const Device &d, bool byProgram, int first, int 
                 s.name = "INIT VOICE " + std::to_string(i + 1) + " / " + std::to_string(voices) + "  ROUND " + std::to_string(r + 1);
                 plan.push_back(s);
             }
+        if (byProgram) {   /* (its data once more: was it the same sound from the first note to the last?) */
+            Step s;
+            s.test = T_PREAD, s.group = -1, s.keepPatch = true, s.note = -1, s.program = -2, s.firstOfPreset = true;
+            s.settleS = 0.9f, s.holdS = 1.8f, s.tailS = 0.0f;
+            s.name = "INIT STILL THE SAME";
+            plan.push_back(s);
+        }
     }
     count = std::max(0, count);
     if (!byProgram) {

@@ -78,6 +78,8 @@ public:
     /* (any thread) a SysEx message the synth sent while a program was loaded: written as sysex/program NNN.syx */
     void addDump(int program, std::vector<juce::uint8> data);
     int dumpCount() const;
+    /* READ BACK so far: numbers that did not get as far as they were sent (before an hour is recorded with them) */
+    juce::StringArray cutShort();
     /* (the worker thread) one recording: analysed, written */
     void add(const cc::Take &meta, std::vector<float> l, std::vector<float> r);
     /* (the worker thread) profile.json, report.html, README.txt and the ZIP; returns the ZIP (or a missing file) */
@@ -97,13 +99,9 @@ private:
     std::map<std::string, int> sameFirst;   /* (sameSoundKey: the first step that had it) */
     std::vector<std::pair<int, std::vector<juce::uint8>>> dumps;
     std::atomic<int> last{-1};
-    /* (TWIN SCAN, READ BACK) what each number changed in the synth's data */
-    struct Back {
-        int state = 0;
-        std::vector<std::array<int, 3>> changed;   /* byte, before, after */
-    };
-    std::vector<Back> backs;
-    void readBack();
+    std::vector<cc::BackLine> backs;        /* (TWIN SCAN, READ BACK) what each number changed in the synth's data */
+    void readBack();                        /* (under the lock) */
+    int initSame = -1;                      /* (the INIT's data before and after its notes: 1 the same, 0 not, -1 not known) */
     juce::var toJson() const;
     juce::String reportHtml() const;
 };

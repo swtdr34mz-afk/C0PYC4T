@@ -783,6 +783,119 @@ int main()
                             (estimateSeconds(tp.first, tm) + estimateSeconds(tp.knobs, tm) + estimateSeconds(tp.last, tm)) / 60.0, tp.refineSeconds / 60.0);
         }
     }
+    /* the Take 5's ranges, as its own data has them (its manual says 127 for these: half of every knob was recorded, 3.0) */
+    {
+        Device d;
+        for (auto &x : devs)
+            if (x.name == "SEQUENTIAL TAKE 5")
+                d = x;
+        std::map<int, int> top, rest;
+        for (auto &t : panelTops(d.panel))
+            top[d.panel.state[(size_t)t.first].number] = t.second;
+        for (auto &s : d.panel.state)
+            rest[s.number] = s.rest;
+        const std::map<int, int> want{{10, 254}, {15, 254}, {31, 255}, {18, 255}, {19, 127}, {20, 255}, {25, 255}, {26, 255}, {27, 255}, {28, 254}, {61, 255}, {68, 255},
+                                      {17, 12}, {24, 127}, {32, 127}, {33, 127}, {34, 127}, {35, 127}, {42, 127}, {44, 127}, {46, 254}, {29, 1023}};
+        for (auto &w : want)
+            check(top[w.first] == w.second, ("Take 5: NRPN " + std::to_string(w.first) + " goes up to").c_str(), top[w.first]);
+        check(rest[10] == 84 && rest[15] == 84 && d.waves[(size_t)d.sawIndex()].value == 84, "Take 5: at rest a whole saw (84)", rest[10]);
+        check(d.ctl[R_DRIVE].number == 32 && d.ctl[R_RESO].hi == 255 && d.ctl[R_LFO_RATE].hi == 255 && d.ctl[R_WAVE].hi == 254, "Take 5: the profile's controls");
+        for (auto &k : d.panel.knobs)
+            for (auto &w : k.with)
+                if (d.panel.state[(size_t)w.first].number == 31)
+                    check(w.second >= 128, ("      " + k.full() + ": its resonance").c_str(), w.second);
+        for (auto &k : d.panel.knobs)
+            if (k.full().rfind("FX TYPE", 0) == 0 && k.full().find("MIX") != std::string::npos)
+                check(d.panel.state[(size_t)k.state].number == 19, ("      " + k.full() + " is 19").c_str());
+
+        /* an old project's Take 5 is put right, and only that */
+        Device old = d;
+        old.ctl[R_WAVE].hi = 127, old.ctl[R_RESO].hi = 127, old.ctl[R_LFO_RATE].hi = 127, old.ctl[R_DRIVE].number = 35;
+        old.waves = {{"SINE", 0}, {"SAW", 42}, {"SQUARE", 85}, {"PULSE", 110}};
+        mendDevice(old);
+        check(old.mended && old.ctl[R_WAVE].hi == 254 && old.waves[1].value == 84 && old.ctl[R_RESO].hi == 255 && old.ctl[R_DRIVE].number == 32, "an old project's Take 5 is put right");
+        Device same = d, other = rev2;
+        mendDevice(same), mendDevice(other);
+        check(!same.mended && !other.mended, "      a right one and other synths are left alone");
+
+        /* MAP CHECK's last step: all at the top; a synth that stops at 127 is caught, knob by knob */
+        const auto plan = makeMapCheckPlan(d, tm, true);
+        const auto &q = plan[plan.size() - 2];
+        check(q.test == T_PREAD && q.note < 0 && q.firstOfPreset && q.pset.size() == panelTops(d.panel).size(), "MAP CHECK: every number at its highest", (double)q.pset.size());
+        check(plan.back().pset.empty() && plan.back().panel, "      and back to rest");
+        check(makeMapCheckPlan(d, tm).size() + 2 == plan.size() && makeMapCheckPlan(rev2, tm, true).size() == makeMapCheckPlan(rev2, tm).size(), "      only where the data is known");
+        std::vector<uint8_t> data(4102, 0);
+        for (auto &t : panelTops(d.panel)) {
+            const auto &st = d.panel.state[(size_t)t.first];
+            check(st.byteLo >= 0, ("      " + st.name + ": its place in the data").c_str(), st.byteLo);
+            data[(size_t)st.byteLo] = (uint8_t)(t.second & 255);
+            if (st.byteHi >= 0)
+                data[(size_t)st.byteHi] = (uint8_t)(t.second >> 8);
+        }
+        int bad = 0;
+        for (auto &l : evaluateTops(d.panel, data))
+            bad += l.fine() ? 0 : 1;
+        check(bad == 0, "MAP CHECK: all arrived");
+        data[29] = 127;
+        std::string who;
+        for (auto &l : evaluateTops(d.panel, data))
+            if (!l.fine())
+                ++bad, who = d.panel.state[(size_t)l.state].name;
+        check(bad == 1 && who.find("RESONANCE") != std::string::npos, ("MAP CHECK: stuck at 127 is named: " + who).c_str());
+        check(evaluateTops(d.panel, {}).empty(), "      no data: nothing said");
+
+        /* READ BACK, any synth: what does not get all the way, and a table that is too short */
+        Panel p;
+        const auto perr = parsePanel({"REST: 1@0 2@0 3@5", "A/ONE: 1 0-127", "A/TWO: 2 0-255", "A/THREE: 3 0-100"}, p);
+        check(perr.empty(), "READ BACK: a small table");
+        const std::vector<uint8_t> r0{0, 0, 5, 9};
+        const auto lines = readBackLines(p, r0, {{0, {127, {127, 0, 5, 9}}}, {1, {255, {0, 127, 5, 9}}}, {2, {100, r0}}}, {{200, 3, 5, 9}});
+        const auto faults = readBackFaults(p, lines);
+        check(faults.size() == 3 && faults[0].rfind("ONLY A PART OF THE KNOB: A ONE", 0) == 0 && faults[1].rfind("NOT ALL THE WAY: A TWO", 0) == 0 && faults[2].rfind("NOT TAKEN: A THREE", 0) == 0,
+              "READ BACK: too short a table, a knob cut short, a number not taken", (double)faults.size());
+
+        /* VINTAGE: heard only between voices: five notes a position, never on one voice */
+        auto tp = makeTwinPlan(d, true, true, 0, 10, -1, D_NORMAL, tm);
+        std::map<int, int> per;
+        putOnOneVoice(d.panel, tp.knobs);
+        bool free = true;
+        for (auto &s : tp.knobs)
+            if (s.knob >= 0 && d.panel.knobs[(size_t)s.knob].full() == "OUT VINTAGE") {
+                ++per[s.pset.back().second];
+                for (auto &w : s.pset)
+                    free = free && d.panel.state[(size_t)w.first].number != 56;
+            }
+        bool five = per.size() == 5;
+        for (auto &x : per)
+            five = five && x.second == 5;
+        check(five && free, "Take 5: VINTAGE on every voice, five notes a position", (double)per.size());
+        /* the INIT's data: before its first note (after GO) and after its last, before anything is set */
+        int at = -1, after = -1, setAt = -1;
+        for (int i = 0; i < (int)tp.first.size(); ++i) {
+            const auto &s = tp.first[(size_t)i];
+            if (at < 0 && s.firstOfPreset && s.program == -1) at = i;
+            if (s.firstOfPreset && s.program == -2) after = i;
+            if (setAt < 0 && !s.pset.empty()) setAt = i;
+        }
+        check(at >= 0 && tp.first[(size_t)at].manual && after > at && after < setAt, "INIT: its data before and after its notes", after);
+        {
+            /* (what C0PYC4T waits for before it asks: GO, not the step's start) */
+            Runner r;
+            r.prepare(48000.0, 20.0f);
+            Model m;
+            Sink sink(m);
+            std::vector<float> buf(256, 0.0f);
+            const float *ch[1] = {buf.data()};
+            r.start(d, {tp.first[(size_t)at]}, 1, tm);
+            bool early = false;
+            for (int i = 0; i < 48000 * 3 / 256; ++i)
+                r.process(ch, 1, 256, sink), early = early || r.goneStep() >= 0;
+            const bool waits = r.state.load() == Runner::WAIT_GO;
+            r.go();
+            r.process(ch, 1, 256, sink);
+            check(!early && waits && r.goneStep() == 0, "INIT: its data is asked for after GO, not before the sound is loaded");
+        }
+    }
     /* a plan that grows while it runs, on the simulated synth: does it look closer where the sound changes, stop where it
        is predictable, and is it closer in the end than evenly spread positions? */
     {
@@ -850,7 +963,7 @@ int main()
         for (auto &k : rep)
             std::printf("      %-32s %3d recordings, reach %5.1f dB, worst in between %4.1f dB%s\n", d.panel.knobs[(size_t)k.first].full().c_str(), k.second.points, k.second.reach,
                         k.second.worst, k.second.dead ? "  NO EFFECT" : "");
-        check(rep[slop].dead && rep[slop].points == 5, "TWIN SCAN: a knob that does nothing is named and left alone", rep[slop].points);
+        check(rep[slop].dead && rep[slop].points == 25, "TWIN SCAN: a knob that does nothing is named and left alone", rep[slop].points);
         check(!rep[cut].dead && !rep[dec].dead && rep[cut].points > 12, "TWIN SCAN: it looks closer at the resonant cutoff", rep[cut].points);
         check(rep[sus].points < rep[cut].points, "TWIN SCAN: and less at a plain one", rep[sus].points);
         const auto rc = runCheck(d, {got.begin(), got.end()});

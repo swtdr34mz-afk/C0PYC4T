@@ -196,6 +196,8 @@ private:
     int runDump = 0, dumpAsked = 0, dumpDueStep = -1;   /* (this run's dump request) */
     juce::uint32 dumpDueAt = 0;
     bool noDumpTold = false;
+    std::vector<uint8_t> mapData;                       /* (MAP CHECK: the synth's data with every number at its highest) */
+    bool mapAsked = false;
     juce::String mapOk;                                 /* (mapSignature() of the last finished MAP CHECK) */
     bool startAfterMap = false;
     juce::String mapSignature() const;
