@@ -849,7 +849,7 @@ juce::File Session::pack()
            << (twin ? "  (TWIN SCAN: the INIT, every voice, every knob, check patches, real sounds; recordings as .flac, nothing lost)\n" : "")
            << (presets && !twin ? "  (PRESETS: the synth's own patches, each as single notes, two velocities and chords; sysex/ holds the patches' data, if the synth sent it)\n" : "")
            << "\n"
-           << "Send the ZIP next to this folder to swtdr34mz on the Discord (https://discord.gg/38wPnGZb7):\n"
+           << "Send the ZIP next to this folder to swtdr34mz on the Discord (https://discord.gg/QEp8KqBcdG):\n"
            << "with it the plugins of this synth can be made closer to the real thing. Thank you!\n";
     folder.getChildFile("README.txt").replaceWithText(readme);
     /* the ZIP: the folder's contents, under the folder's name */
