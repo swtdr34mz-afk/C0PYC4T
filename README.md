@@ -10,7 +10,7 @@ VST3 and the app on Windows, macOS and Linux, AU on the Mac, LV2 on Linux.
 **Download:** [Releases](https://github.com/swtdr34mz-afk/C0PYC4T/releases/latest) ·
 **All plugins in one app:** [P0RT4L](https://swtdr34mz-afk.github.io/#p0rt4l) ·
 **Manual:** [C0PYC4T](https://swtdr34mz-afk.github.io/manuals/c0pyc4t/) ·
-**Bugs & ideas:** [Discord](https://discord.gg/38wPnGZb7) · **Support:** [Ko-fi](https://ko-fi.com/swtdr34mz)
+**Bugs & ideas:** [Discord](https://discord.gg/QEp8KqBcdG) · **Support:** [Ko-fi](https://ko-fi.com/swtdr34mz)
 
 ![C0PYC4T](docs/c0pyc4t.png)
 
