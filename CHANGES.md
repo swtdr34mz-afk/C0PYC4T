@@ -1,4 +1,6 @@
 ## Unreleased
+
+## 3.2
 - Closing the plugin window while a menu is open no longer risks a crash <!-- no-announce -->
 
 ## 3.1
