@@ -1,4 +1,5 @@
 ## Unreleased
+- Closing the plugin window while a menu is open no longer risks a crash <!-- no-announce -->
 
 ## 3.1
 - Sequential Take 5: every knob now goes all the way. The manual gives 0-127 for the shapes, resonance, LFO rates, reverb and effects, the synth itself uses 0-255: until now half of these knobs was recorded. The oscillators rest on a true saw, the waves sit where the synth has them, and the effects' MIX and TIME are no longer mixed up. If you recorded a Take 5 before, a new TWIN SCAN is worth it.
