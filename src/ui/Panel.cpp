@@ -1413,7 +1413,8 @@ void Panel::roleMenu(int r, juce::Component *target)
         m.addItem(5, "Waves... (their names and values)");
     if (c.kind == cc::K_NRPN)
         m.addItem(6, "Seven-bit value (CC 6 alone)", true, c.msbOnly);
-    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target), [this, r](int res) {
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target), [this, r, here = juce::Component::SafePointer<juce::Component>(this)](int res) {
+        if (res == 0 || here == nullptr) return;   /* (nothing chosen, or the window was closed under the open menu: this is gone) */
         auto &cl = proc.device.ctl[(size_t)r];
         if (res == 1) {
             proc.learn(r);
@@ -1653,7 +1654,8 @@ void Panel::drumMenu(int r, juce::Component *target)
     }
     if ((int)d.drums.size() < cc::kRoles)
         m.addItem(6, "Add a voice...");
-    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target), [this, r](int res) {
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target), [this, r, here = juce::Component::SafePointer<juce::Component>(this)](int res) {
+        if (res == 0 || here == nullptr) return;   /* (nothing chosen, or the window was closed under the open menu: this is gone) */
         auto &dev = proc.device;
         if (res == 0 || proc.running())
             return;

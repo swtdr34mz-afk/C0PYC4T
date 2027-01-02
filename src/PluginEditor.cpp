@@ -117,7 +117,8 @@ void Bar::deviceMenu()
     m.addItem(10001, "Import a folder of devices...");
     m.addItem(10002, "Open the devices folder");
     m.addItem(10003, "Read the devices folder again");
-    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea(localAreaToGlobal(box(B_DEVICE).toNearestInt())), [this](int r) {
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea(localAreaToGlobal(box(B_DEVICE).toNearestInt())), [this, here = juce::Component::SafePointer<juce::Component>(this)](int r) {
+        if (r == 0 || here == nullptr) return;   /* (nothing chosen, or the window was closed under the open menu: this is gone) */
         if (r == 10000)
             saveDialog();
         else if (r == 10001) {
